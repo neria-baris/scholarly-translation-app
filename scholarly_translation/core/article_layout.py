@@ -71,10 +71,12 @@ def _text_lines(text):
 
 
 def _anchor_box(anchor):
+    """The anchor's box, or None. A word the vision review of a scan changed carries the box of
+    the whole page (corner 0, 0 and confidence 0), which says nothing about its line."""
     box = anchor.get("bbox") if anchor.get("kind") == "line" else anchor.get("pdf_bbox")
     if isinstance(box, (list, tuple)) and len(box) == 4 and all(isinstance(v, (int, float)) for v in box):
         x0, top, x1, bottom = (float(v) for v in box)
-        if bottom > top and x1 > x0:
+        if bottom > top and x1 > x0 and not (x0 == top == anchor.get("confidence", 1) == 0):
             return x0, top, x1, bottom
     return None
 
@@ -324,10 +326,19 @@ def analyze_readings(readings):
 
 # ------------------------------------------------------------------ marks
 
+# "2.3", "5:3" or "p.12": the digits belong to a number or a reference. A year ending its sentence
+# ("in 1931.3") may still carry a mark.
+_NUMBER_BEFORE_RE = re.compile(r"\d[.,:]$|(?<![^\W\d_])(?:pp?|vols?|nos?|figs?|chs?|secs?|nn?)\.$", re.IGNORECASE)
+_YEAR_BEFORE_RE = re.compile(r"(?<![\d.,:])(?:1\d|20)\d\d[.,]$")
+
+
 def _math_context(text, pos):
-    """True when the digits at ``pos`` follow mathematics rather than a word or punctuation."""
-    before = text[max(0, pos - 3):pos]
+    """True when the digits at ``pos`` follow mathematics or are part of a number or a page
+    reference, rather than following a word or punctuation."""
+    before = text[max(0, pos - 6):pos]
     if not before:
+        return True
+    if _NUMBER_BEFORE_RE.search(before) and not _YEAR_BEFORE_RE.search(before):
         return True
     last = before[-1]
     if last in _MATH_CHARS or _GREEK_RE.match(last) or last.isdigit():
@@ -467,7 +478,9 @@ def strip_note_label(text, label):
     """Hebrew note text without its leading number (the export prints the label itself)."""
     if not label:
         return text
-    pattern = r"^\s*(?:\[\^?" + re.escape(label) + r"\]|" + re.escape(label) + r")[.)]?\s*"
+    # A note that lost its number may open with another one ("1968 was the year").
+    whole = r"(?!\d|[.,]\d)" if label.isdigit() else ""
+    pattern = r"^\s*(?:\[\^?" + re.escape(label) + r"\]|" + re.escape(label) + whole + r")[.)]?\s*"
     return re.sub(pattern, "", text or "", count=1)
 
 
@@ -480,7 +493,9 @@ def footnotes(structure, text_of):
     where they were)."""
     idx = note_index(structure)
     pages = {u["unit_id"]: u["page_id"] for u in structure.get("units", [])}
-    marked = {(pages[uid], label) for uid, marks in idx["marks"].items() for _, _, label in marks}
+    # The shown text decides: source text or an older translation carries no [^n], and then the
+    # note stays where it stood instead of vanishing.
+    marked = {(pages[uid], label) for uid in idx["marks"] for label in MARK_TOKEN_RE.findall(text_of(uid) or "")}
     notes, consumed, key_of = {}, set(), {}
     for uid, info in idx["notes"].items():
         if info["label"] is not None:

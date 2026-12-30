@@ -10,6 +10,7 @@ import json
 import math
 import re
 import sqlite3
+import threading
 import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -20,9 +21,6 @@ from ..core.source_reading import fingerprint
 
 SCHEMA_VERSION = 1
 DEFAULT_CONTROL_STORE = "outputs/runtime_controls.sqlite3"
-DEFAULT_TASK_ID = "document_id"
-DEFAULT_MAX_CALLS = 3
-DEFAULT_HARD_LIST_USD = 0.01
 COMPLETED_STATUSES = ("completed", "mock_placeholder")
 SCALE = 1_000_000_000
 
@@ -115,6 +113,11 @@ def _raw_result(result, provider, status, model=None, custom_rates=None):
         raise StoreCorruptionError("invalid cached usage")
 
 
+# One writer at a time per file inside this process: SQLite's own waiting polls, and under several
+# workers one of them can wait past the timeout.
+_WRITE_LOCKS = {}
+
+
 class ControlStore:
     def __init__(self, path, create=True):
         self.path = Path(path).resolve()
@@ -159,16 +162,17 @@ class ControlStore:
 
     @contextmanager
     def _transaction(self):
-        try:
-            self._conn.execute("BEGIN IMMEDIATE")
-            yield
-            self._conn.execute("COMMIT")
-        except Exception as exc:
-            if self._conn.in_transaction:
-                self._conn.execute("ROLLBACK")
-            if isinstance(exc, sqlite3.Error):
-                raise StoreCorruptionError("control-store transaction failed") from None
-            raise
+        with _WRITE_LOCKS.setdefault(self.path, threading.RLock()):
+            try:
+                self._conn.execute("BEGIN IMMEDIATE")
+                yield
+                self._conn.execute("COMMIT")
+            except Exception as exc:
+                if self._conn.in_transaction:
+                    self._conn.execute("ROLLBACK")
+                if isinstance(exc, sqlite3.Error):
+                    raise StoreCorruptionError("control-store transaction failed") from None
+                raise
 
     def _init_schema(self):
         statements = [
@@ -210,7 +214,23 @@ class ControlStore:
                 and type(hard_list_usd) in (int, float) and math.isfinite(hard_list_usd) and 1e-9 <= hard_list_usd <= 1_000_000
                 and _identifier(pricing_version) and type(output_cap) is int and 1 <= output_cap <= 128000)
 
+    @contextmanager
+    def _snapshot(self):
+        """Several reads of one moment: calls that run together write through other connections."""
+        if self._conn.in_transaction:
+            yield
+            return
+        self._conn.execute("BEGIN")
+        try:
+            yield
+        finally:
+            self._conn.execute("COMMIT")
+
     def _task(self, task_id):
+        with self._snapshot():
+            return self._read_task(task_id)
+
+    def _read_task(self, task_id):
         row = self._conn.execute("SELECT * FROM tasks WHERE task_id=?", (task_id,)).fetchone()
         if row is None:
             raise RuntimeControlsError("unknown task_id")
@@ -341,14 +361,16 @@ class ControlStore:
         notices.extend(f"budget_observed_{n}_percent" for n in (50, 80) if total / _money(task["hard_list_usd"], floor=True) >= n / 100)
         return notices
 
-    def mark_interrupted(self, task_id):
+    def mark_interrupted(self, task_id, received=()):
         """No worker runs this task (caller guarantees it): every call still
         ``reserved`` lost its outcome when the process stopped. Each becomes an
         uncertain, not-metered call (task stopped) so the unknown-outcome
-        decision applies instead of refusing the resend forever. Returns the count."""
+        decision applies instead of refusing the resend forever. Returns the count.
+        ``received``: events whose answer is saved; ``reconcile_received`` settles them."""
         self._task(task_id)
         events = [r["event_id"] for r in self._conn.execute(
-            "SELECT event_id FROM reservations WHERE task_id=? AND state='reserved' ORDER BY event_id", (task_id,))]
+            "SELECT event_id FROM reservations WHERE task_id=? AND state='reserved' ORDER BY event_id", (task_id,))
+            if r["event_id"] not in received]
         for event_id in events:
             self.settle(event_id, token_usage={}, estimate="not_metered", outcome="interrupted")
         return len(events)
@@ -462,10 +484,6 @@ class ControlStore:
                            (cache_key, stage, provider, model, status, json.dumps(result, allow_nan=False),
                             fingerprint(bound), event_id, _now()))
 
-    def cache_store(self, cache_key, **kwargs):
-        with self._transaction():
-            self._cache_write(cache_key, **kwargs)
-
     def record_cache_hit(self, task_id, *, stage, cache_hash, source_event_id, document_id=None, unit_id=None, metadata=None):
         with self._transaction():
             self._task(task_id)
@@ -481,10 +499,16 @@ class ControlStore:
         row = self._task(task_id)
         return row["hard_list_usd"] - (row["reserved_nanos"] + row["spent_nanos"]) / SCALE
 
+    def settled_cleanly(self, event_id):
+        """True when this call ended with known usage inside its reservation."""
+        return self._conn.execute("SELECT 1 FROM events WHERE parent_event_id=? AND outcome='settled'",
+                                  (event_id,)).fetchone() is not None
+
     def reconcile_received(self, event_id, result, *, task_id, stage, provider, model,
                            prompt_text, pricing_provider, custom_rates=None):
         """Settle exactly the journal's original reservation, never send again."""
         from ..models.adapter import estimate_model_cost
+        from ..models.chatgpt_plan import PLAN_PROVIDER_ID
         event = self._conn.execute('SELECT * FROM events WHERE event_id=?', (event_id,)).fetchone()
         reservation = self._conn.execute('SELECT * FROM reservations WHERE event_id=?', (event_id,)).fetchone()
         if event is None or reservation is None:
@@ -495,16 +519,22 @@ class ControlStore:
                 meta.get('prompt_hash') != fingerprint(prompt_text)):
             raise StoreCorruptionError('received result reservation identity differs')
         if reservation['state'] == 'reserved':
-            estimate = 0.0 if pricing_provider == 'mock' else estimate_model_cost(
+            plan_served = result.observed_provider == PLAN_PROVIDER_ID   # free, as in RuntimeCache.execute
+            estimate = 0.0 if pricing_provider == 'mock' or plan_served else estimate_model_cost(
                 pricing_provider, model, result.token_usage, custom_rates=custom_rates)
             self.settle(event_id, token_usage=result.token_usage, estimate=estimate,
-                        observed_model=result.observed_model, outcome=result.status)
+                        observed_model=result.observed_model, outcome=result.status,
+                        actual_charge="chatgpt_plan" if plan_served else "unknown")
         elif reservation['state'] != 'settled':
             raise RuntimeControlsError('received call accounting is uncertain; resend refused')
         if self.status(task_id)['stopped']:
             raise RuntimeControlsError('received call retained its reservation; task stopped')
 
     def status(self, task_id):
+        with self._snapshot():
+            return self._read_status(task_id)
+
+    def _read_status(self, task_id):
         row = self._task(task_id)
         events = []
         provider_usage = {}
@@ -565,14 +595,14 @@ class PersistentBudget:
     def amount(self, prompt_text):
         from ..models.adapter import estimate_model_cost
         from ..translate.translation import TranslationBudgetError
-        from .token_counting import count_tokens
+        from .token_counting import upper_bound_tokens
         from ..models.catalog import estimate_cost
         limit = 2_000_000 if self.max_prompt_bytes is None else self.max_prompt_bytes
         if not isinstance(prompt_text, str) or len(prompt_text.encode("utf-8")) > limit:
             raise TranslationBudgetError("oversized or invalid controlled prompt")
         if self.pricing_provider == "mock":
             return 0.0
-        input_bound = (count_tokens(prompt_text, self.model)['upper_bound'] + 1024
+        input_bound = (upper_bound_tokens(prompt_text, self.model) + 1024
                        + getattr(prompt_text, 'image_tokens', 0))   # attached page image, if any
         quote = estimate_cost(
             self.pricing_provider, self.model, {"input": input_bound, "output": self.call_output_cap},
@@ -588,18 +618,6 @@ class PersistentBudget:
 
     def remaining_list_usd(self):
         return self.store.remaining_list_usd(self.task_id)
-
-    def require_tail(self, tail_usd):
-        """Fail closed, before reserving a call, unless enough of the hard
-        list-price ceiling remains to also cover ``tail_usd`` (a caller's own
-        precomputed planned QA + one bounded repair + one focused recheck
-        cost) after this call's own worst-case reservation. Protects planned
-        QA funds from being spent by translation dispatch."""
-        from ..translate.translation import TranslationBudgetError
-        if self.remaining_list_usd() < tail_usd:
-            raise TranslationBudgetError(
-                "insufficient remaining budget to protect planned QA/repair/recheck funds"
-            )
 
     def reserve(self, prompt_text, protect_tail_usd=0.0):
         from ..translate.translation import TranslationBudgetError
@@ -636,21 +654,10 @@ class RuntimeCache:
         self._store, self.stage, self.provider, self.model = store, stage, provider, model
         self.provenance = []
 
-    def lookup(self, cache_key):
-        from ..models.adapter import TextGenerationResult
-        entry = self._store.cache_lookup(cache_key, expected=(self.stage, self.provider, self.model))
-        if entry is None:
-            return None
-        r = entry["result"]
-        return TextGenerationResult(r["status"], r["text"], {"input": 0, "output": 0}, r["observed_model"], 0.0)
-
-    def put(self, cache_key, result):
-        raw = {k: getattr(result, k) for k in ("status", "text", "token_usage", "observed_model", "error")}
-        self._store.cache_store(cache_key, stage=self.stage, provider=self.provider, model=self.model, status=result.status, result=raw)
-
     def execute(self, identity, prompt_text, model, call, *, stage, metadata, budget=None,
                 protect_tail_usd=0.0, on_dispatched=None, on_received=None):
-        from ..models.adapter import TextGenerationResult, OpenAIConfigurationError, estimate_model_cost
+        from ..models.adapter import (TextGenerationResult, OpenAIConfigurationError, RequestValidationError,
+                                      estimate_model_cost)
         from ..models.catalog import CATALOG_VERSION
         from ..translate.translation import TranslationBudgetError
         if budget is None:
@@ -715,6 +722,11 @@ class RuntimeCache:
         except OpenAIConfigurationError:
             self._store.release_unstarted(event)
             raise
+        except RequestValidationError as exc:
+            # Raised before any network access: a local setting to fix, which callers
+            # recognise as a configuration error (nothing was sent).
+            self._store.release_unstarted(event)
+            raise OpenAIConfigurationError(str(exc)) from None
         except Exception:
             self._store.settle(event, token_usage="not_metered", estimate="not_metered", outcome="failed_transport")
             raise RuntimeControlsError("controlled provider call failed; reservation retained") from None

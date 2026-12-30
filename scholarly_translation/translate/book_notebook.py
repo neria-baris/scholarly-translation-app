@@ -16,6 +16,7 @@ import unicodedata
 from pathlib import Path
 
 from ..core.target_languages import localize
+from .name_table import _occurs, plain_form
 
 SCHEMA = "book-notebook@1"
 SUGGESTED_TAGS = (
@@ -66,6 +67,7 @@ MAX_TITLE = 120
 MAX_NOTE = 2000
 MAX_RENDERING = 600
 MAX_MATCH_TERMS = 24
+MAX_EARLIER_RENDERINGS = 3
 MAX_MATCH_TERM_LEN = 60
 MAX_SUMMARY = 5000
 MAX_STORY = 60000  # safety bound only; the summary keeps every thread the book needs
@@ -74,7 +76,6 @@ STATUSES = ("active", "superseded")
 ORIGINS = ("model", "human")
 
 _PROMPT_PATH = Path(__file__).resolve().parents[1] / "runtime_prompts" / "07_book_notebook_keeper.md"
-_CJK_RE = re.compile(r"[぀-ヿ㐀-䶿一-鿿가-힯豈-﫿]")
 
 
 class NotebookError(ValueError):
@@ -371,9 +372,14 @@ def add_user_terms(notebook, terms, chapter_index=0):
     rep = _report("ok")
     nb = copy.deepcopy(notebook)
     by_id = {e["entry_id"]: e for e in nb["entries"]}
+    done = set()
     for term in terms or []:
         title = _clip(USER_TERM_TITLE % term["source"], MAX_TITLE)
-        eid = make_entry_id(nb["document_id"], title, USER_TERM_TAG)
+        eid = next((e["entry_id"] for e in nb["entries"] if e["title"] == title and USER_TERM_TAG in e["tags"]),
+                   make_entry_id(nb["document_id"], title, USER_TERM_TAG))
+        while eid in done:      # "Will" and "will" are two terms
+            eid = make_entry_id(nb["document_id"], eid, USER_TERM_TAG)
+        done.add(eid)
         entry = {
             "entry_id": eid, "tags": [USER_TERM_TAG], "title": title,
             "note": _clip(term.get("note"), MAX_NOTE),
@@ -419,6 +425,23 @@ def _shadowed_ids(entries):
         return set()
     return {e["entry_id"] for e in entries if e["origin"] == "model"
             and any(_norm_text(t) in human for t in e["match_terms"])}
+
+
+_TERM_TAGS = {"term", "key-word"}
+
+
+def _set_rendering(entry, rendering, rep):
+    """A changed rendering never disappears silently: a term with one form keeps it (reported in
+    ``rep["kept_renderings"]``); other entries keep their last earlier renderings, which prompts show."""
+    old = entry["hebrew_rendering"]
+    plain_old, plain_new = _norm_text(plain_form(old)), _norm_text(plain_form(rendering))
+    if old and plain_old not in plain_new:
+        if rendering and _TERM_TAGS & set(entry["tags"]) and not re.search("[;,/]", old):
+            rep.setdefault("kept_renderings", []).append((entry["title"], old, rendering))
+            return
+        earlier = [r for r in entry.get("earlier_renderings", []) if r not in (old, rendering)]
+        entry["earlier_renderings"] = (earlier + [old])[-MAX_EARLIER_RENDERINGS:]
+    entry["hebrew_rendering"] = rendering
 
 
 def _protected(entry):
@@ -468,9 +491,11 @@ def _apply_op(nb, op, i, chapter, by_id, by_title, rep):
             rep["skipped"] += 1
             warn.append("op %d: add needs tags and title" % i)
             return
-        existing = by_title.get(_norm_text(title)) or by_id.get(make_entry_id(nb["document_id"], title, tags[0]))
-        if existing is not None:
-            target, kind = existing, "update"
+        # An entry retitled since keeps the id of its old title; that title may now name something else.
+        for existing in (by_title.get(_norm_text(title)), by_id.get(make_entry_id(nb["document_id"], title, tags[0]))):
+            if existing is not None and _norm_text(existing["title"]) == _norm_text(title):
+                target, kind = existing, "update"
+                break
     if kind == "update":
         if _protected(target):
             rep["skipped"] += 1
@@ -483,7 +508,7 @@ def _apply_op(nb, op, i, chapter, by_id, by_title, rep):
         if isinstance(op.get("note"), str):
             target["note"] = _clip(op["note"], MAX_NOTE)
         if isinstance(op.get("hebrew_rendering"), str):
-            target["hebrew_rendering"] = _clip(op["hebrew_rendering"], MAX_RENDERING)
+            _set_rendering(target, _clip(op["hebrew_rendering"], MAX_RENDERING), rep)
         terms = _norm_terms(op.get("match_terms"))
         if terms:
             target["match_terms"] = _norm_terms(list(target["match_terms"]) + terms)
@@ -498,10 +523,8 @@ def _apply_op(nb, op, i, chapter, by_id, by_title, rep):
         warn.append("op %d: notebook is full (%d entries), add refused" % (i, MAX_ENTRIES))
         return
     eid = make_entry_id(nb["document_id"], title, tags[0])
-    if eid in by_id:
-        rep["skipped"] += 1
-        warn.append("op %d: entry id collision" % i)
-        return
+    while eid in by_id:
+        eid = make_entry_id(nb["document_id"], eid, tags[0])
     entry = {
         "entry_id": eid, "tags": tags, "title": title,
         "note": _clip(op.get("note"), MAX_NOTE),
@@ -513,7 +536,7 @@ def _apply_op(nb, op, i, chapter, by_id, by_title, rep):
     }
     nb["entries"].append(entry)
     by_id[eid] = entry
-    by_title.setdefault(_norm_text(title), entry)
+    by_title[_norm_text(title)] = entry
     rep["added"] += 1
 
 
@@ -524,22 +547,6 @@ def _default_counter(text):
     return count_tokens(text)["upper_bound"]
 
 
-def _compile_terms(entries):
-    """Per-entry matcher: one regex for spaced terms plus CJK substring list."""
-    out = []
-    for e in entries:
-        words, cjk = [], []
-        for t in e["match_terms"]:
-            t = t.casefold()
-            (cjk if _CJK_RE.search(t) else words).append(t)
-        rx = None
-        if words:
-            alts = "|".join(re.escape(w) for w in sorted(set(words), key=lambda w: (-len(w), w)))
-            rx = re.compile(r"(?<!\w)(?:" + alts + r")(?!\w)")
-        out.append((rx, cjk))
-    return out
-
-
 def _entry_line(e, with_id=False):
     line = "- [%s] %s — %s" % (", ".join(e["tags"]), e["title"], e["note"])
     if e["origin"] == "human" and USER_TERM_TAG in e["tags"]:
@@ -547,6 +554,8 @@ def _entry_line(e, with_id=False):
             ", ".join(e["tags"]), e["title"], e["note"])
     if e.get("hebrew_rendering"):
         line += localize(" ({{T:TARGET}}: ") + e["hebrew_rendering"] + ")"
+    if e.get("earlier_renderings"):
+        line += " (in earlier chapters: " + " | ".join(e["earlier_renderings"]) + ")"
     if with_id:
         line += " {entry_id: %s}" % e["entry_id"]
     return line
@@ -554,18 +563,16 @@ def _entry_line(e, with_id=False):
 
 def _ranked_entries(notebook, text):
     """Active entries as (pinned, matching, other global, recent local) buckets for ``text``."""
-    low = (text or "").casefold()
+    text = text or ""
     shadowed = _shadowed_ids(notebook["entries"])
     entries = [e for e in notebook["entries"] if e["status"] == "active" and e["entry_id"] not in shadowed]
-    matchers = _compile_terms(entries)
     cur = max((int(k) for k in notebook["chapter_summaries"]), default=-1)
     recent_from = max(0, cur - 1)
     buckets = [[], [], [], []]
-    for idx, e in enumerate(entries):
-        rx, cjk = matchers[idx]
+    for e in entries:
         if e["pinned"]:
             buckets[0].append(e)
-        elif (rx is not None and rx.search(low)) or any(t in low for t in cjk):
+        elif any(_occurs(t, text, ignore_case=True) for t in e["match_terms"]):
             buckets[1].append(e)
         elif e["scope"] == "global":
             buckets[2].append(e)
@@ -577,16 +584,21 @@ def _ranked_entries(notebook, text):
 STORY_SHARE = 0.5  # translation/review excerpts: story + previous summary use at most 50%
 
 
+def _shorter(text, what):
+    keep = int(len(text) * .8) // 2
+    return text[:keep] + " [... earlier middle of the %s omitted for length ...] " % what + text[-keep:]
+
+
 def render_for_chapter(notebook, chapter_source, token_budget=6000, count_tokens=None, story_share=STORY_SHARE,
                        *, with_ids=False, keep_story=False):
     """Deterministic, budgeted excerpt of the notebook for the chapter about to be handled.
 
     STORY_SO_FAR and the previous chapter's summary get at most ``story_share`` of the
-    budget (middle shortened, opening and latest events kept; the previous summary is
-    dropped last). Entries fill the rest in priority order: pinned, entries whose match
-    terms occur in the chapter (any scope), other global entries, entries touched in the
-    last 2 summarised chapters. The keeper passes ``story_share=1`` because it rebuilds
-    the story from this excerpt and must see all of it.
+    budget (middle shortened, opening and latest events kept; a summary that takes more
+    than its part is shortened before the story). Entries fill the rest in priority order:
+    pinned, entries whose match terms occur in the chapter (any scope), other global
+    entries, entries touched in the last 2 summarised chapters. The keeper passes
+    ``story_share=1`` because it rebuilds the story from this excerpt and must see all of it.
 
     ``with_ids=True`` ends every entry line with ``{entry_id: ...}`` so the keeper can update
     by id. ``keep_story=True`` never shortens STORY_SO_FAR or the previous summary; entries
@@ -613,11 +625,18 @@ def render_for_chapter(notebook, chapter_source, token_budget=6000, count_tokens
     story_limit = token_budget * min(max(story_share, 0), 1)
     tail_text = "\n\n".join(tail_parts)
     story = notebook["story_so_far"]
-    while not keep_story and tail_parts and (
-            counter(assemble([], tail_text)) > token_budget or counter(tail_text) > story_limit):
+
+    def too_long():
+        return counter(assemble([], tail_text)) > token_budget or counter(tail_text) > story_limit
+
+    if not keep_story and prev_summary and too_long():
+        while len(prev_summary) > 400 and counter(tail_parts[-1]) > story_limit / len(tail_parts):
+            prev_summary = _shorter(prev_summary, "summary")
+            tail_parts[-1] = "PREVIOUS_CHAPTER_SUMMARY:\n" + prev_summary
+        tail_text = "\n\n".join(tail_parts)
+    while not keep_story and tail_parts and too_long():
         if story and len(story) > 400:
-            keep = int(len(story) * .8) // 2
-            story = story[:keep] + " [... earlier middle of the story omitted for length ...] " + story[-keep:]
+            story = _shorter(story, "story")
             tail_parts[0] = "STORY_SO_FAR:\n" + story
         else:
             tail_parts.pop()

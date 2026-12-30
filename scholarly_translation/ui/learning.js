@@ -39,6 +39,7 @@ const ERROR_MESSAGES={
   invalid_title:'יש להזין שם באורך 1 עד 500 תווים.',
   invalid_model:'המודל או רמת האיכות שנבחרו אינם זמינים ללמידה.',
   book_in_use:'הספר נמצא בלמידה פעילה. יש לסיים או לנטוש אותו לפני מחיקה.',
+  language_changed:'שפת הלימוד הוחלפה בחלון אחר. רעננו את הדף ונסו שוב.',
   invalid_cursor:'מיקום קריאה לא תקין.',
   unknown_action:'פעולה לא מוכרת.',
   unsupported_format:'יש להעלות קובץ EPUB.',
@@ -58,18 +59,20 @@ const ERROR_MESSAGES={
   budget_required:'יש להזין תקציב כדי להמשיך.',
   preparation_stopped:'ההכנה נעצרה.',
 };
-function errorText(code){return ERROR_MESSAGES[code]||'הפעולה לא הושלמה.'}
+function errorText(code,fallback){return ERROR_MESSAGES[code]||fallback||'הפעולה לא הושלמה.'}
+function serverUnreachable(){return Error('לא ניתן להתחבר לשרת המקומי. הפעילו אותו שוב.')}
+function showError(error){$('import-error').textContent=error.message;$('import-error').hidden=false}
 
 async function request(route,data={}){
-  const response=await fetch(route,{method:'POST',headers:{'Content-Type':'application/json','X-UI-Token':token},body:JSON.stringify(data)});
-  if(!response.ok){let result;try{result=await response.json()}catch(_){throw Error('לא ניתן להתחבר לשרת המקומי. הפעילו אותו שוב.')}
-    throw Error(errorText(result.code)||result.error||'הפעולה לא הושלמה')}
+  const response=await fetch(route,{method:'POST',headers:{'Content-Type':'application/json','X-UI-Token':token},body:JSON.stringify(data)}).catch(()=>{throw serverUnreachable()});
+  if(!response.ok){let result;try{result=await response.json()}catch(_){throw serverUnreachable()}
+    throw Error(errorText(result.code,result.error))}
   return response.json();
 }
 
 let state=null;
 let activeReader=null; // {session_id, chapter_index, chapter_count, title}
-let pollTimer=null, chapterRequest=0;
+let pollTimer=null, pollFailed=false, chapterRequest=0;
 let glossTarget=null;
 let languageChosen=false; // the page opens on the language choice; the rest appears after choosing
 
@@ -90,24 +93,27 @@ async function importFromQuery(){
   if(!jobId)return;
   history.replaceState(null,'',window.location.pathname);
   try{await request('/learning/import-translation',{job_id:jobId})}
-  catch(error){$('import-error').textContent=error.message;$('import-error').hidden=false}
+  catch(error){showError(error)}
 }
 
 // Signing in to (or out of) the OpenAI account anywhere in the app changes which models need a key here.
 window.addEventListener('openai-account',()=>{loadState().catch(()=>{})});
 
-async function loadState(){
+async function loadState(polling=false){
   state=await request('/learning/state',{});
   $('learning-update-message').hidden=!learningUpdateNeeded(state);
   renderEffort();
   renderLanguages();
-  renderBooks();
+  renderBooks(polling);
   renderProgress();
+  if(pollFailed){pollFailed=false;$('import-error').hidden=true}
   clearTimeout(pollTimer);
   const waiting=Object.values(state.jobs).some(j=>j.auto_retry&&j.auto_retry.retry_at);
-  if(waiting||state.sessions.some(s=>s.status==='preparing'))pollTimer=setTimeout(async()=>{
-    try{await loadState()}catch(error){$('import-error').textContent=error.message;$('import-error').hidden=false}
-  },2000);
+  if(waiting||state.sessions.some(s=>s.status==='preparing'))pollTimer=setTimeout(pollState,2000);
+}
+async function pollState(){
+  try{await loadState(true)}
+  catch(error){pollFailed=true;showError(error);clearTimeout(pollTimer);pollTimer=setTimeout(pollState,5000)}
 }
 
 function learningUpdateNeeded(summary){
@@ -139,8 +145,8 @@ function renderEffort(){
     button.textContent=labels[level.level_id]||('רמה '+level.level_id);
     button.disabled=active;
     button.onclick=async()=>{
-      try{await request('/learning/effort',{level_id:level.level_id});await loadState()}
-      catch(error){$('import-error').textContent=error.message;$('import-error').hidden=false}
+      try{await request('/learning/effort',{level_id:level.level_id,language:state.selected_language});await loadState()}
+      catch(error){showError(error)}
     };
     host.append(button);
   }
@@ -190,8 +196,12 @@ function noteParagraph(text){return element('p','muted',text)}
 function errorParagraph(text){const p=element('p','message',text);p.setAttribute('role','alert');return p}
 async function act(body,work){try{await work();await loadState()}catch(error){body.append(errorParagraph(error.message))}}
 
-function renderBooks(){
-  const host=$('books-list');host.replaceChildren();
+// During polling, a book the user has open (a form, a menu, a focused field) keeps its element.
+function bookInUse(item){return !!item.querySelector('details[open],.prepare-form')||item.contains(document.activeElement)}
+function renderBooks(polling=false){
+  const host=$('books-list');
+  const kept=new Map(polling?[...host.children].filter(bookInUse).map(item=>[item.dataset.book,item]):[]);
+  const items=[];
   $('books-empty').hidden=state.books.length>0;
   const rank=book=>{const status=sessionForBook(book.book_id)?.status;
     return status&&status!=='completed'?0:status==='completed'?2:1};
@@ -199,7 +209,14 @@ function renderBooks(){
     const session=sessionForBook(book.book_id);
     const job=session?state.jobs[session.session_id]:null;
     const status=session?session.status:'new';
-    const item=element('li','book-item');item.dataset.status=status;
+    const old=kept.get(book.book_id);
+    if(old&&old.dataset.status===status){
+      const body=old.querySelector('.book-body');
+      body.firstElementChild.replaceWith(statusLine(session,job));
+      if(job&&job.total_chunks)body.querySelector('.prep-progress')?.replaceWith(progressBar(job));
+      items.push(old);continue;
+    }
+    const item=element('li','book-item');item.dataset.status=status;item.dataset.book=book.book_id;
     const head=element('div','book-head');
     const title=element('strong',null,book.title);title.dir='auto';
     head.append(title,element('span','status-badge',session?bookStatusLabel(status):'לא הוכן'),bookMenu(book,item));
@@ -227,8 +244,10 @@ function renderBooks(){
       body.append(download);
     }
     if(job)body.append(detailsBlock(book,job));
-    host.append(item);
+    items.push(item);
   }
+  for(const item of [...host.children])if(!items.includes(item))item.remove();
+  items.forEach((item,index)=>{if(host.children[index]!==item)host.insertBefore(item,host.children[index]||null)});
 }
 function statusLine(session,job){
   if(!session)return noteParagraph('עדיין לא הוכן לקריאה. ההכנה משלבת מילים בשפה הנלמדת בתוך הטקסט העברי.');
@@ -317,7 +336,7 @@ function exportForm(session){
         body:JSON.stringify({session_id:session.session_id,format:form.querySelector('[name=format]').value,
                              include_meanings:form.querySelector('[name=meanings]').checked,
                              preserve_layout:form.querySelector('[name=preserve]').checked})});
-      if(!response.ok){const result=await response.json();throw Error(errorText(result.code))}
+      if(!response.ok){const result=await response.json();throw Error(errorText(result.code,result.error))}
       const blob=await response.blob();
       const expected=response.headers.get('Content-Length');
       if(!blob.size||(expected&&blob.size!==Number(expected)))throw Error(errorText('export_failed'));
@@ -345,7 +364,7 @@ function modelLabel(model){
   return name.charAt(0).toUpperCase()+name.slice(1);
 }
 function prepareForm(book){
-  const form=element('form','prepare-form');
+  const form=element('form','prepare-form'),language=state.selected_language; // as shown when the form was opened
   const models=state.models||[];
   const cheapest=Math.min(...models.map(m=>m.rates_per_million.output));
   const options=models.map(m=>{const ratio=m.rates_per_million.output/cheapest;
@@ -390,7 +409,7 @@ function prepareForm(book){
     act(form,async()=>{
       if(!form.querySelector('.key-field').hidden&&key.value)await request('/model-keys',{keys:{[entry.provider]:key.value}});
       key.value='';
-      await request('/learning/prepare',{book_id:book.book_id,budget_usd:Number(form.querySelector('[name=budget]').value),
+      await request('/learning/prepare',{book_id:book.book_id,language,budget_usd:Number(form.querySelector('[name=budget]').value),
         skip_initial_chapters:Number(startChapter.value||0),model:entry.model,...(entry.reasoning_values.length?{reasoning:reasoning.value}:{})});
     });
   };
@@ -584,10 +603,11 @@ $('epub-file').onchange=async()=>{
   if(!file)return;
   $('upload-message').hidden=true;
   try{
+    if(file.size>25*1024*1024)throw Error(errorText('oversized_epub')); // the server refuses it before reading
     const response=await fetch('/learning/upload-epub?name='+encodeURIComponent(file.name),
-      {method:'POST',headers:{'X-UI-Token':token},body:file});
-    const result=await response.json();
-    if(!response.ok)throw Error(errorText(result.code)||result.error);
+      {method:'POST',headers:{'X-UI-Token':token},body:file}).catch(()=>{throw serverUnreachable()});
+    const result=await response.json().catch(()=>{throw serverUnreachable()});
+    if(!response.ok)throw Error(errorText(result.code,result.error));
     await loadState();
   }catch(error){$('upload-message').textContent=error.message;$('upload-message').hidden=false}
 };
@@ -596,6 +616,8 @@ $('epub-file').onchange=async()=>{
 $('save-key').onclick=async()=>{
   const value=$('learning-key').value;
   $('learning-key').value='';
+  // The server reads an empty value as "remove the saved key".
+  if(!value.trim()){$('key-message').textContent='הזינו מפתח ואז לחצו שוב.';return}
   const remember=!$('learning-remember').hidden&&$('learning-remember-key').checked;
   try{await request('/model-keys',{keys:{[$('learning-key-provider').value]:value},...($('learning-remember').hidden?{}:{remember})});await loadState();
     $('key-message').textContent=remember?'המפתח נשמר במחשב (מנהל האישורים של Windows) ויישאר גם אחרי סגירת התוכנית.':'המפתח נשמר בזיכרון עד לכיבוי השרת.'}
@@ -616,7 +638,7 @@ $('reader-progress').onclick=async()=>{
   try{await loadState();if(activeReader!==reader||!reader)return;
     closeGloss();document.body.classList.add('progress-open');$('progress-return').hidden=false;
     $('reader-progress').setAttribute('aria-expanded','true');$('progress-title').scrollIntoView({behavior:'auto'});
-  }catch(error){$('import-error').textContent=error.message;$('import-error').hidden=false}
+  }catch(error){showError(error)}
 };
 $('progress-return').onclick=()=>{document.body.classList.remove('progress-open');$('progress-return').hidden=true;$('reader-progress').setAttribute('aria-expanded','false');$('reader-title').scrollIntoView({behavior:'auto'})};
 $('reader-prev').onclick=()=>{if(activeReader&&activeReader.chapter_index>0)loadChapter(activeReader.chapter_index-1)};
@@ -650,7 +672,13 @@ async function loadChapter(index){
     if(activeReader!==reader||serial!==chapterRequest)return;
     await loadState();
     $('completion-message').textContent='';
-  }catch(error){$('import-error').textContent=error.message;$('import-error').hidden=false}
+  }catch(error){
+    if(activeReader!==reader||serial!==chapterRequest)return;
+    // The chapter on the page is still the previous one; its arrows work again.
+    $('reader-prev').disabled=!reader.chapter_index;
+    $('reader-next').disabled=!(reader.chapter_index<reader.chapter_count-1);
+    showError(error);
+  }
 }
 
 // Meanings are revealed only on request, in a separate panel; no model call.
@@ -762,5 +790,5 @@ request('/model-keys',{}).then(result=>{
 }).catch(()=>{});
 (async function initialize(){
   try{await importFromQuery();await loadState()}
-  catch(error){$('import-error').textContent=error.message;$('import-error').hidden=false}
+  catch(error){showError(error)}
 })();

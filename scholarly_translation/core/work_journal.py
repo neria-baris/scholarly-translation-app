@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -27,6 +28,11 @@ from .source_reading import fingerprint
 
 SCHEMA_VERSION = 2
 RAW_RESULT_FIELDS = {"status", "text", "token_usage", "observed_model", "error"}
+
+
+# One writer at a time per file inside this process: SQLite's own waiting polls, and under several
+# workers one of them can wait past the timeout.
+_WRITE_LOCKS = {}
 
 
 class WorkJournalError(ValueError):
@@ -91,16 +97,17 @@ class WorkJournal:
 
     @contextmanager
     def _transaction(self):
-        try:
-            self._conn.execute("BEGIN IMMEDIATE")
-            yield
-            self._conn.execute("COMMIT")
-        except Exception as exc:
-            if self._conn.in_transaction:
-                self._conn.execute("ROLLBACK")
-            if isinstance(exc, sqlite3.Error):
-                raise StepCorruptionError("journal transaction failed") from None
-            raise
+        with _WRITE_LOCKS.setdefault(self.path, threading.RLock()):
+            try:
+                self._conn.execute("BEGIN IMMEDIATE")
+                yield
+                self._conn.execute("COMMIT")
+            except Exception as exc:
+                if self._conn.in_transaction:
+                    self._conn.execute("ROLLBACK")
+                if isinstance(exc, sqlite3.Error):
+                    raise StepCorruptionError("journal transaction failed") from None
+                raise
 
     def _init_schema(self):
         self._conn.execute("CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL)")
@@ -195,7 +202,7 @@ class WorkJournal:
             self._conn.execute("UPDATE steps SET status='unknown', updated_at=? WHERE identity=?", (_now(), identity))
 
     def mark_received(self, identity, raw: dict):
-        if not isinstance(raw, dict) or set(raw) != RAW_RESULT_FIELDS:
+        if not isinstance(raw, dict) or set(raw) - {"observed_provider"} != RAW_RESULT_FIELDS:
             raise WorkJournalError("invalid raw result shape")
         raw_json = json.dumps(raw, sort_keys=True, ensure_ascii=False)
         raw_hash = fingerprint(raw)
@@ -299,6 +306,11 @@ class WorkJournal:
     def is_paused(self, job_id):
         row = self._conn.execute("SELECT paused FROM job_control WHERE job_id=?", (job_id,)).fetchone()
         return bool(row["paused"]) if row else False
+
+    def count(self, job_id, *statuses):
+        """How many of the job's steps are in one of ``statuses`` (without loading their answers)."""
+        return self._conn.execute("SELECT COUNT(*) FROM steps WHERE job_id=? AND status IN (%s)"
+                                  % ",".join("?" * len(statuses)), (job_id, *statuses)).fetchone()[0]
 
     def job_steps(self, job_id):
         return [dict(row) for row in self._conn.execute(

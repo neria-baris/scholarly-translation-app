@@ -19,11 +19,6 @@ Two context-selection branches exist for a single translation unit:
   unit by unit. With no model capabilities supplied at all, this reduces
   exactly to the historical one-previous/one-next-unit behavior so existing
   callers are unaffected.
-
-A third, explicitly separate mode - translating an entire chapter *as the
-target* in one request, for comparing against per-unit translation - is
-``build_whole_chapter_translation_request`` in ``translation.py``; nothing
-in this module makes that the default.
 """
 from __future__ import annotations
 
@@ -70,17 +65,25 @@ def available_chapter_token_budget(capabilities, headroom_fraction=DEFAULT_HEADR
     return max(capabilities.usable_context_tokens - reserved_headroom - reserved_output, 0)
 
 
-def find_enclosing_chapter_node(structure, unit):
+def structure_index(structure):
+    """``(unit_id -> its link, node_id -> node)``, for many lookups in one structure."""
+    links = {}
+    for link in structure["unit_node_links"]:
+        links.setdefault(link["unit_id"], link)
+    return links, {n["node_id"]: n for n in structure["nodes"]}
+
+
+def find_enclosing_chapter_node(structure, unit, index=None):
     """Nearest ``chapter``/``part`` ancestor node of ``unit``.
 
     Returns ``None`` for flat/short documents with no chapter-level nodes;
     callers must degrade to the bounded fallback rather than fabricate a
     chapter (known_risks in the Session D contract).
     """
-    link = next((l for l in structure["unit_node_links"] if l["unit_id"] == unit["unit_id"]), None)
+    links, by_id = index or structure_index(structure)
+    link = links.get(unit["unit_id"])
     if not link or not link["node_ids"]:
         return None
-    by_id = {n["node_id"]: n for n in structure["nodes"]}
     node = by_id.get(link["node_ids"][0])
     seen = set()
     while node is not None:

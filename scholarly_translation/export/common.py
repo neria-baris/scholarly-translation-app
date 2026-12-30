@@ -297,6 +297,15 @@ def substitute_missing_glyphs(text: str, font_name: str) -> str:
                    and not any(ord(ch) in m for m in maps) else ch for ch in text)
 
 
+def missing_glyphs(text: str, font_name: str) -> set:
+    """The characters of ``text`` that neither ``font_name`` nor a fallback can draw."""
+    primary = _glyph_map(font_name)
+    if primary is None:
+        return set()
+    maps = [primary] + [m for m in (_glyph_map(name) for name in fallback_fonts()) if m is not None]
+    return {ch for ch in set(text) if not ch.isspace() and not any(ord(ch) in m for m in maps)}
+
+
 def mixed_string_width(text: str, font_name: str, font_size: float) -> float:
     from reportlab.pdfbase import pdfmetrics
     return sum(pdfmetrics.stringWidth(part, name, font_size) for name, part in font_runs(text, font_name))
@@ -350,16 +359,19 @@ def _is_hebrew_token(token: str) -> bool:
     return bool(_HEBREW_RANGE_RE.search(token))
 
 
-_SUPERSCRIPT_RUN_RE = re.compile("([⁰¹²³⁴-⁹]+)")
+# Digits (superscripts too) and non-Hebrew/Arabic letters, with the punctuation inside them
+# and a currency or percent sign at the edge: "1,250.50", "50%", "1931–1945", "Kant".
+_LTR_CHAR = r"[^\W_\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]"
+_LTR_RUN_RE = re.compile(rf"([$€£₪]?{_LTR_CHAR}+(?:[.,:/'’–-]{_LTR_CHAR}+)*[%‰$€£₪]?)")
 
 
 def _reverse_hebrew_token(token: str) -> str:
-    """Reverse one Hebrew token for drawing, mirroring brackets; a run of superscript digits
-    (a footnote mark glued to the word) keeps its own left-to-right digit order."""
-    parts = _SUPERSCRIPT_RUN_RE.split(token)
-    return "".join(part if _SUPERSCRIPT_RUN_RE.fullmatch(part) else
-                   "".join(_MIRROR_PAIRS.get(ch, ch) for ch in reversed(part))
-                   for part in reversed(parts))
+    """Reverse one Hebrew token for drawing, mirroring brackets; a number, Latin word or
+    footnote mark glued to the Hebrew keeps its own left-to-right order."""
+    # e.g. "ב-1931" is drawn "1931-ב"
+    parts = _LTR_RUN_RE.split(token)   # odd positions are the left-to-right runs
+    return "".join(part if index % 2 else _mirror_reverse(part)
+                   for index, part in reversed(list(enumerate(parts))))
 
 
 def reorder_bidi_line(text: str, rtl_paragraph: bool = False) -> str:
@@ -391,12 +403,9 @@ def reorder_bidi_line(text: str, rtl_paragraph: bool = False) -> str:
     period to the left of the number, as a browser shows it. Pure
     left-to-right text (no Hebrew token at all) is returned unchanged.
 
-    Known limitation: a single token that mixes Hebrew and non-Hebrew
-    characters with no intervening space (e.g. ``"COVID19"`` immediately
-    glued to a Hebrew word) is classified as one Hebrew token and reversed
-    as a whole, which is not a fully correct embedded-number treatment for
-    that rare case. Reflects the smallest-robust-exporter scope of this
-    session, not full UAX #9 compliance.
+    A number or Latin word glued to a Hebrew prefix keeps its own order
+    inside the reversed token (see ``_reverse_hebrew_token``). This is the
+    smallest robust exporter, not full UAX #9 compliance.
 
     ``rtl_paragraph`` says the line belongs to a right-to-left paragraph even
     when this line has no Hebrew of its own (the wrapped tail of a Latin
@@ -478,15 +487,27 @@ def _mirror_reverse(text: str) -> str:
     return "".join(_MIRROR_PAIRS.get(ch, ch) for ch in reversed(text))
 
 
+def _break_word(word: str, font_name: str, font_size: float, max_width: float) -> list:
+    """``word`` in pieces that fit ``max_width`` (a long URL, Japanese text); a combining mark
+    stays with its letter."""
+    pieces, width = [""], 0.0
+    for ch in word:
+        advance = mixed_string_width(ch, font_name, font_size)
+        if pieces[-1] and width + advance > max_width and not unicodedata.combining(ch):
+            pieces.append("")
+            width = 0.0
+        pieces[-1] += ch
+        width += advance
+    return pieces
+
+
 def wrap_logical_lines(text: str, font_name: str, font_size: float, max_width: float) -> list:
     """Greedily word-wrap ``text`` (in its original, logical reading order)
     to fit ``max_width`` at ``font_name``/``font_size``, preserving explicit
-    ``\\n`` as hard breaks. Wrapping is direction-neutral (it only measures
+    ``\\n`` as hard breaks; only a word wider than the line is broken. Wrapping is direction-neutral (it only measures
     pixel widths of whitespace-delimited words in reading order); apply
     :func:`reorder_bidi_line` to each returned line before drawing it.
     """
-    from reportlab.pdfbase import pdfmetrics
-
     out_lines = []
     for hard_line in text.split("\n"):
         words = hard_line.split()
@@ -497,8 +518,11 @@ def wrap_logical_lines(text: str, font_name: str, font_size: float, max_width: f
         for word in words:
             candidate = " ".join(current + [word])
             width = mixed_string_width(candidate, font_name, font_size)
-            if current and width > max_width:
-                out_lines.append(" ".join(current))
+            if width > max_width:
+                if current:
+                    out_lines.append(" ".join(current))
+                *full, word = _break_word(word, font_name, font_size, max_width)
+                out_lines += full
                 current = [word]
             else:
                 current.append(word)

@@ -13,7 +13,7 @@ import time
 from .contracts import (LearningError, POLICY_VERSION, SUPPORTED_LANGUAGE_CODES,
                                  check_id, require, validate_source, word_count, session_is_active)
 from .catalog import load_catalog
-from .vocabulary import effective_catalog
+from .vocabulary import effective_catalog, merge_vocabulary
 from .controls import (DEFAULT_LEARNING_MODEL, auto_context_chars, learning_model_options,
                                 validate_options, surrounding_context)
 from .archive import save_personal_archive
@@ -160,8 +160,16 @@ class LearningService:
 
     def _title(self, source):
         """The learner-facing name: a rename lives in the book index, never in
-        the immutable source (its hash covers the imported title)."""
+        the immutable source."""
         return self._data['books'].get(source['book_id'], {}).get('title') or source['title']
+
+    def _chapters(self, book_id):
+        """Chapter ids and titles. Sources are immutable: read once, then kept in the book index."""
+        book = self._data['books'].get(book_id, {})
+        if 'chapters' not in book:
+            book['chapters'] = [{'chapter_id': c['chapter_id'], 'title': c['title']}
+                                for c in self.store.get_source(book_id)['chapters']]
+        return book['chapters']
 
     def rename_book(self, book_id, title):
         require(isinstance(title, str), 'invalid_title')
@@ -218,10 +226,9 @@ class LearningService:
                                 'lessons_total': len(self._chapter_ids(original))})
             progress = self._progress(learner, sessions)
             archive = self._archive_snapshot(learner, progress=progress)
-            books = [deepcopy(book) for book in self._data['books'].values() if not book.get('hidden')]
+            books = [book for book in self._data['books'].values() if not book.get('hidden')]
             for book in books:
-                book['chapters'] = [{'chapter_id': c['chapter_id'], 'title': c['title']}
-                                    for c in self.store.get_source(book['book_id'])['chapters']]
+                self._chapters(book['book_id'])
             return {'books': deepcopy(books), 'sessions': sessions,
                     'learner': learner, 'jobs': jobs, 'progress': progress, 'personal_archive': archive,
                     'selected_language': language,
@@ -287,12 +294,12 @@ class LearningService:
                          {row['item_id']: row['last_completed_book_id'] for row in learner['items']})
         active_books = []
         for session in active_sessions:
-            source = self.store.get_source(session['book_id'])
+            chapters = self._chapters(session['book_id'])
             job = self._data['jobs'].get(session['session_id'], {})
             cursor = session['read_cursor']
             chapter_index = cursor.get('chapter_index') if cursor else None
             furthest = cursor.get('furthest_chapter_index', chapter_index) if cursor else None
-            visited = {chapter['chapter_id'] for i, chapter in enumerate(source['chapters'])
+            visited = {chapter['chapter_id'] for i, chapter in enumerate(chapters)
                        if furthest is not None and i <= furthest}
             counts = {}
             for plan, chunk in zip(job.get('plans', []), job.get('chunks', [])):
@@ -301,8 +308,8 @@ class LearningService:
                         for item_id in edit['item_ids'] + edit['grammar_ids']:
                             counts[item_id] = counts.get(item_id, 0) + 1
             active_books.append({'book_id': session['book_id'], 'session_id': session['session_id'],
-                'title': self._title(source), 'chapter_index': chapter_index,
-                'chapter_count': len(source['chapters']),
+                'title': self._data['books'].get(session['book_id'], {}).get('title', ''),
+                'chapter_index': chapter_index, 'chapter_count': len(chapters),
                 'read_items': rows(counts, {item_id: session['book_id'] for item_id in counts}),
                 'prepared_chunks': sum(not p.get('learning_excluded', False) for p in job.get('plans', [])[:len(job.get('chunks', []))]),
                 'total_chunks': sum(not p.get('learning_excluded', False) for p in job.get('plans', [])),
@@ -328,7 +335,7 @@ class LearningService:
             elif session_is_active(learner, session):
                 cursor = session['read_cursor'] or {}
                 furthest = cursor.get('furthest_chapter_index', cursor.get('chapter_index'))
-                chapters = self.store.get_source(session['book_id'])['chapters']
+                chapters = self._chapters(session['book_id'])
                 visited = {c['chapter_id'] for i, c in enumerate(chapters) if furthest is not None and i <= furthest}
                 sources.append((title, job['plans'], job['chunks'], visited))
         return sources
@@ -409,9 +416,15 @@ class LearningService:
                    ('attempted_calls', 'list_estimated_spent_usd', 'held_usd')},
                 'stopped': self._data['jobs'][sid]['status'] == 'failed'}
 
-    def set_effort(self, level_id):
+    def _page_language(self, shown):
+        """The selected language; refuses a page that still shows another one (it was changed in another window)."""
+        language = self._data['selected_language']
+        require(shown in (None, language), 'language_changed')
+        return language
+
+    def set_effort(self, level_id, language=None):
         with self._lock:
-            language = self._data['selected_language']
+            language = self._page_language(language)
             learner = self.store.get_learner(language)
             require(learner['active_book_id'] is None, 'active_book_conflict')
             level = next((x for x in load_catalog(language)['levels'] if x['level_id'] == level_id), None)
@@ -423,14 +436,14 @@ class LearningService:
             return learner
 
     def start(self, book_id, budget_usd, configuration, adapter_factory, *, background=True,
-              context_chars=None, output_tokens=None, skip_initial_chapters=0):
+              context_chars=None, output_tokens=None, skip_initial_chapters=0, language=None):
         # Omitted limits are automatic: context sized per passage, answer
         # length sized per passage and grown after a cut-off answer.
         output_tokens = 6000 if output_tokens is None else output_tokens
         validate_options(budget_usd, 0 if context_chars is None else context_chars, output_tokens)
         with self._lock:
             source = self.store.get_source(check_id(book_id))
-            language = self._data['selected_language']
+            language = self._page_language(language)
             saved = self.store.get_learner(language)
             if not saved['active_book_id']:
                 saved = self._upgrade_inactive_learner(saved, effective_catalog(load_catalog(language), saved.get('vocabulary', [])))
@@ -575,8 +588,8 @@ class LearningService:
                         requested = job.get('context_chars', 0)
                         if requested is None:
                             requested = auto_context_chars(plan)
+                        # Shown while preparing; reaches the disk with the next accepted passage.
                         context, job['context_info'] = surrounding_context(job['plans'], index, requested)
-                        self._save()
                         known, needed = None, None
                         if job.get('dictionary'):
                             # Entries arrive once per item, in the response that first uses it.
@@ -636,17 +649,9 @@ class LearningService:
                                 counts[reason] = counts.get(reason, 0) + 1
                         job['chunks'].append(parsed['chunk'])
                         job['proposals'].append({'chunk_id': parsed['chunk']['plan_id'], 'recap': parsed['recap']})
-                        definitions = parsed['chunk'].get('introduced_items', [])
-                        if definitions:
-                            vocabulary = job['projected'].setdefault('vocabulary', [])
-                            known = {row['item']['item_id']: row['item'] for row in vocabulary}
-                            for item in definitions:
-                                require(item['item_id'] not in known or known[item['item_id']] == item,
-                                        'catalog_changed')
-                                if item['item_id'] not in known:
-                                    vocabulary.append({'item': deepcopy(item), 'origin': {
-                                        key: parsed['chunk'][key] for key in ('provider', 'model', 'prompt_version', 'input_hash')}})
-                                    known[item['item_id']] = item
+                        if parsed['chunk'].get('introduced_items'):
+                            job['projected']['vocabulary'] = merge_vocabulary(
+                                job['projected'].get('vocabulary', []), [parsed['chunk']], session['language'])
                         # Exposure projects choices within this book, without mastery or durable advancement.
                         accepted_counts = {}
                         for edit in parsed['chunk']['edits']:
@@ -924,7 +929,8 @@ class LearningService:
                                             include_meanings=include_meanings)
                 warnings = []
             else:
-                body = export_learning_book(source, plans, prepared, session, catalog, format=format,
+                body = export_learning_book({**source, 'title': self._title(source)}, plans, prepared, session,
+                                            catalog, format=format,
                                             include_meanings=include_meanings)
                 warnings = ['reflowed_text']
             return {'body': body, 'filename': 'learning-' + session_id + '.' + session['language'] + '.' + format,

@@ -91,9 +91,9 @@ def diagnose(job, store, journal):
         return None
     steps = journal.job_steps(job_id)
     stuck = [s for s in steps if s["status"] in ("failed", "unknown", "dispatched")]
-    # A failed keeper step never blocks the job (the keeper degrades to "no update").
+    # These steps never block the job when they fail (it goes on without their result).
     blocking = [s for s in stuck if not (s["status"] == "failed" and (
-        s["stage"] == _NOTEBOOK_STAGE
+        s["stage"] in (_NOTEBOOK_STAGE, _NAME_TABLE_STAGE, _CROSS_QA_STAGE)
         or s["stage"] == _VISION_STAGE and job["settings"].get("ocr_review") == "off"))]
     details = {"spent_usd": status["list_estimated_spent_usd"], "budget_usd": status["hard_list_usd"],
                "calls": status["attempted_calls"], "max_calls": status["max_calls"]}
@@ -101,13 +101,14 @@ def diagnose(job, store, journal):
     if uncertain:
         call = uncertain[0]
         details["call"] = call
+        charge = sum(c["held_usd"] if c["known_usd"] is None else c["known_usd"] for c in uncertain)
         notebook = call["stage"] == _NOTEBOOK_STAGE
         vision = [_option("skip_ocr_review", _SKIP_VISION_LABEL)] if call["stage"] == _VISION_STAGE else []
         if call["known_usd"] is None:
             return {"kind": "unknown_outcome", "details": details,
                     "message": "קריאה לספק הסתיימה בלי מידע ודאי על השימוש (למשל ניתוק). ייתכן שהספק חייב עליה. "
-                               "אפשר לרשום את מלוא הסכום השמור (%s) ולנסות שוב; ייתכן חיוב כפול." % _usd(call["held_usd"]),
-                    "options": [_option("accept_worst_case_and_retry", "לרשום %s ולנסות שוב" % _usd(call["held_usd"]))]
+                               "אפשר לרשום את מלוא הסכום השמור (%s) ולנסות שוב; ייתכן חיוב כפול." % _usd(charge),
+                    "options": [_option("accept_worst_case_and_retry", "לרשום %s ולנסות שוב" % _usd(charge))]
                                + ([_option("skip_notebook_chapter", "לרשום ולדלג על עדכון המחברת בפרק זה")] if notebook else [])
                                + vision}
         if notebook and call["provider_outcome"] == "failed_truncated":
@@ -129,8 +130,8 @@ def diagnose(job, store, journal):
                     "options": options}
         return {"kind": "failed_call", "details": details,
                 "message": "תשובת הספק נכשלה או נקטעה (%s). השימוש ידוע: %s לפי המחירון. "
-                           "אפשר לרשום את העלות ולנסות שוב את אותו שלב." % (call["provider_outcome"], _usd(call["known_usd"])),
-                "options": [_option("accept_and_retry", "לרשום %s ולנסות שוב" % _usd(call["known_usd"]))]
+                           "אפשר לרשום את העלות ולנסות שוב את אותו שלב." % (call["provider_outcome"], _usd(charge)),
+                "options": [_option("accept_and_retry", "לרשום %s ולנסות שוב" % _usd(charge))]
                            + ([_option("skip_notebook_chapter", "לרשום ולדלג על עדכון המחברת בפרק זה")] if notebook else [])
                            + vision}
     if _unresolved_anomaly(status):
@@ -303,8 +304,10 @@ def apply_decision(job, store, journal, option_id, value=None, auto=False):
         # A failed call resets only the step shown; other saved answers stay for their re-check.
         retry_stage = block["details"].get("call", {}).get("stage") or block["details"].get("stage")
         retry_identity = block["details"].get("identity") if block["kind"] == "failed_call" else None
-        _reopen_skipped(job, journal, retry_stage, retry_identity)
-        _reset_stuck(job, journal, retry_stage, store, retry_identity)
+        # Calls that ran together may have been lost together: all of them were settled above.
+        for stage in {call["stage"] for call in uncertain} or {retry_stage}:
+            _reopen_skipped(job, journal, stage, retry_identity)
+            _reset_stuck(job, journal, stage, store, retry_identity)
     elif option_id == "raise_calls":
         settings["max_calls"] = store.user_raise_limits(job_id, max_calls=int(offered[option_id]["value"]))["max_calls"]
     elif option_id == "raise_budget":

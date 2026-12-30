@@ -9,7 +9,8 @@ from ..translate.name_table import plain_form
 from ..budget.reasoning_budget import review_output_cap
 from ..core.target_languages import localize
 from .review_qa import (
-    SEVERITIES, VERDICTS, _CHAPTER_ISSUE_RE, _issue_slices, _unwrap, ground_span,
+    SEVERITIES, VERDICTS, _CHAPTER_ISSUE_RE, _changes_nothing, _issue_slices, _malformed_issues,
+    _unwrap, ground_span,
 )
 
 WINDOW_CHAPTERS = 8
@@ -138,13 +139,14 @@ def parse_cross_qa_response(raw, source_text, hebrew_text):
         if not matches:
             return _needs_human("ISSUES section contains malformed or unexpected content",
                                 verdict, notes)
+        dropped = _malformed_issues(issues_block, matches)
         for match, stray in _issue_slices(issues_block, matches):
             category = match.group("category").strip()
             severity = match.group("severity").strip()
             span = ground_span(match.group("span"), source_text, hebrew_text)
             correction = match.group("correction").strip()
             if (stray or category not in CROSS_ISSUE_CATEGORIES or severity not in SEVERITIES
-                    or span is None or not correction or _unwrap(correction) == span
+                    or span is None or not correction or _changes_nothing(correction, span, match.group("span"))
                     or _adds_niqqud_only(span, _unwrap(correction))):
                 dropped += 1
                 continue
@@ -161,12 +163,25 @@ def parse_cross_qa_response(raw, source_text, hebrew_text):
             "dropped_issues": dropped, "error": None}
 
 
+_PREFIX_LETTERS = "[והבכלמש]{0,3}"
+
+
+def _whole_word_re(span):
+    """``span`` as a whole word, after up to three Hebrew prefix letters."""
+    before = r"(?<!\w)" + _PREFIX_LETTERS if re.match(r"\w", span) else ""
+    after = r"(?!\w)" if re.search(r"\w$", span) else ""
+    return re.compile(before + re.escape(span) + after)
+
+
 def locate_issue_units(issue, records, max_units=80):
     """(records, reason): reason in ok | ambiguous | not_found | too_many."""
     span = issue.get("span") or ""
     if not span:
         return [], "not_found"
     in_hebrew = [r for r in records if span in (r.get("target_text") or "")]
+    # "רון" is not "האחרון"; a span that is nowhere a whole word is a quoted fragment and stays.
+    word = _whole_word_re(span)
+    in_hebrew = [r for r in in_hebrew if word.search(r["target_text"])] or in_hebrew
     if len(in_hebrew) == 1:
         return in_hebrew, "ok"
     if len(in_hebrew) > 1:

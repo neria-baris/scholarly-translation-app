@@ -3,7 +3,7 @@ const $=id=>document.getElementById(id);
 function esc(value){return String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 let uploaded=null,currentJob=null,unitIndex=0,busy=false,pollTimer=null,modelConfigAvailable=false;
 let modelCatalog=[],pdfFonts=[],keyProvidersAvailable={},keyProvidersSaved={},keyProvidersExternal={},keyRememberSupported=false;
-let resolvedProviders=[],configuredProviders=[];
+let resolvedProviders=[];
 let roleSelections={translator:null,semantic_reviewer:null,chapter_qa:null};
 let qaTouched=false,chapterQaTouched=false;
 let previewCounter=0,previewTimer=null;
@@ -33,10 +33,10 @@ const catReact=(type,detail)=>{try{window.libraryCat?.react(type,detail)}catch(_
 let targetWanted=LANG==='en'?'en':'he';
 let previewView=null,manualEdit=false,resultError='',reviewSaved=false,libraryData=null,recentName=null;
 /*I18N-BEGIN*/
-const EN={ "grpHow": "How to translate", "grpModel": "Model and cost", "grpScan": "Scanned books and font", "grpTerms": "My terms", "brandAria": "Document translation — home", "brand": "Document translation", "help": "Help", "learning": "Language learning", "library": "Library", "heroEyebrow": "PDF / EPUB · to English", "heroTitle": "Your document, <span>in English.</span>", "heroText": "Upload a PDF or EPUB, choose how to translate it, and download it translated in the same format.<br class=\"desktop-break\"> You can review and edit it — if you want.", "fileAria": "Choose a PDF or EPUB", "dropAria": "Choose a PDF or EPUB file, or drag it here", "dropTitle": "Choose a file or drag it here", "chooseFile": "Choose a file <span aria-hidden=\"true\">→</span>", "uploadNote": "PDF with embedded text, or EPUB · up to 25 MB", "changeFile": "Change", "optionsLabel": "Options <span class=\"chevron\" aria-hidden=\"true\">⌄</span>", "lblProfile": "Translation profile", "optScholarly": "Academic (precise; notes and terminology preserved)", "optLiterary": "Literary (fluent, faithful to style)", "lblQuality": "Review level", "optFast": "Fast — no extra review", "optChecked": "Checked — risky segments + chapter review (recommended)", "optThorough": "In-depth — every segment + chapter review", "lblModel": "Model", "optAuto": "Auto — trial preview (simulated), no cost and no real translation", "optConfigured": "My own model (API key)", "lblTarget": "Target language", "optTgtHe": "Hebrew", "optTgtEn": "English", "noteTarget": "English is available with your own model (API key). Auto mode previews Hebrew.", "lblLanguage": "Source language", "optLangAuto": "Detect automatically", "optEn": "English", "optFr": "French", "optJa": "Japanese", "lblBudget": "Maximum budget per document ($)", "phBudget": "e.g. 5", "noteBudget": "Required with my own model: there is no built-in cap; your limit is enforced as a hard stop.", "lblOcr": "Scanned books (OCR)", "optOcrVision": "Local recognition + model check against the page image", "optOcrOff": "Local recognition only (free)", "noteOcr": "Pages without embedded text are recognized with Tesseract on your computer. The model check compares each page with its image and fixes mistakes and formulas; it needs a model that reads images.", "lblFontBefore": "PDF font (before translation)", "noteFontBefore": "Relevant to PDF files only; an EPUB keeps its original design.", "noteKeys": "Own model: API keys are entered, saved on this computer and deleted only in the key window (the key icon in the header). A key saved on this computer is stored encrypted in the Windows Credential Manager under your user account, not in project files, the settings file or the browser.", "rememberKeys": "Remember on this computer (Windows Credential Manager)", "forgetKeys": "Delete the saved keys from this computer", "keyDlgTitle": "API key", "keysGuideLink": "How do I get a key? <span aria-hidden=\"true\">↗</span>", "roleTranslator": "Translator", "roleQa": "Quality review (QA) <small>— Luna with extra-high reasoning by default</small>", "advRoles": "Advanced chapter reviewer selection (chapter_qa)", "saveKeys": "Save API keys", "accessKeys": "Manage keys", "accessProfile": "Profile window", "resumeEnterKey": "Enter a key…", "previewTitle": "Cost estimate (before anything is sent)", "sampleBtn": "Try a sample PDF, free", "libraryStart": "Library: all finished translations <span aria-hidden=\"true\">→</span>", "formatNote": "We translate the document structure (paragraphs, headings). A PDF is rebuilt and does not reproduce the original layout; an EPUB keeps its original chapter structure and design.", "progressAria": "Translation progress", "noteResumeKeys": "The server restarted and lost the temporary API keys held in memory. To continue, enter them again in the key window (tick \"Remember on this computer\" there so you will not need to next time).", "decisionTitle": "A decision from you is needed to continue", "decisionNote": "The decision is recorded in the cost log. No call is sent to the provider until the work continues.", "recheckTitle": "Saved review answers that were not used", "recheckBtn": "Re-check them (no provider call)", "recheckNote": "The check re-reads the saved answers. Chapters with substantive findings are reopened, and the fixes themselves are sent to the provider only when the work continues.", "crossTitle": "Cross-chapter review of the book", "crossText": "First a name table is built: the model reads the original book, passage by passage, and collects invented names, titles and terms; in a scholarly book also thinkers and authors, cited works and key terms (vowel marks allowed); the table is locked. Then the review compares the source with the translation in windows of 8 chapters with one overlapping chapter (1–8, 8–15, 15–22 …); the overlapping chapter, which has already been reviewed, is the authority. Inconsistent names, terms, references and continuity are corrected automatically and re-checked, and the previous Hebrew text is kept.", "crossNote": "Paid provider calls start only when you click Resume. A re-run re-sends only text that changed.", "crossDone": "The review was prepared. Click Resume to run it.", "sugTitle": "The review's suggested corrections", "sugBtn": "Prepare applying the corrections", "sugNote": "The previous text is kept, and segments you edited yourself are not changed. Paid provider calls start only when you click Resume.", "sugDone": "Applying was prepared. Click Resume to run it.", "pauseBtn": "Pause", "resumeBtn": "Resume", "draftBadge": "Draft", "detailsSummary": "Details about the review and the file", "nbTitle": "Book notebook (optional)", "nbText": "During translation the model records names, terms and translation choices to keep them consistent. You don't need to do anything; you can download it for reference. The download also includes the table of names and terms.", "nbDownload": "Download the notebook (Markdown) <span aria-hidden=\"true\">↓</span>", "nbTermsText": "The terms in this document. To correct a term for future translations, click \"Correct\" and it is saved in My terms.", "lblTerms": "My terms (binding in every translation)", "phTerms": "無尽蔵性 | inexhaustibility = non-exhaustibility", "noteTerms": "One term per line: source = translation. Separate other source forms of the term with |, and write a note after #. The list is stored on this computer, separately for each target language. A term that occurs in the document binds the model, overrides the model's choices, and is checked in the translation.", "saveTerms": "Save the terms", "lblFontAfter": "PDF font (after translation)", "noteFontAfter": "Changing the font rebuilds the PDF only; it sends no call to the model.", "downloadBtn": "Download the translated file <span aria-hidden=\"true\">↓</span>", "reviewBtn": "Review and edit (optional) <span aria-hidden=\"true\">→</span>", "reviewTitle": "Source beside translation", "unitAria": "Choose a segment to review", "closeReviewAria": "Close the review", "srcHead": "Source", "tgtHead": "Translation · editable", "editAria": "Edit the translation", "saveEditBtn": "Save changes", "reviewNote": "Saving updates the downloadable file.", "newDoc": "← Translate another document", "draftNote": "An automatic draft; you can download it right away, or review it first.", "libTitle": "Your translations", "libTabsAria": "Type of documents in the library", "tabDone": "Ready", "tabProgress": "In progress", "back": "← Back", "footerNote": "The file and the result are stored on your computer.", "consentTitle": "Approve sending to providers", "consentText": "The translation and the checks share one budget per document. This is a local estimate limit based on the price list, not a billing limit on the provider account.", "consentOk": "Approve and start translating", "cancel": "Cancel", "connTitle": "Translation model", "closeAria": "Close", "close": "Close", "roleChoose": "Choose a model…", "roleOther": "Other (custom model/provider)…", "roleCompat": "OpenAI-compatible (custom address)", "phModelId": "Model ID", "phBaseUrl": "https://… (OpenAI-compatible only)", "phContext": "Context window (tokens)", "phMaxOut": "Output cap (up to 128,000 tokens)", "phUsable": "Usable window (optional)", "phRateIn": "Input rate ($/1M, optional)", "phRateOut": "Output rate ($/1M, optional)", "phRateCached": "Cache read ($/1M, optional)", "phRateWrite": "Short cache write ($/1M, optional)", "phRateWrite1h": "Hourly cache write ($/1M, optional)", "roleRateNote": "If no rate is entered, a conservative assumption marked \"unofficial\" is used for estimation only.", "signIn": "Sign in with Google", "accountAria": "Google account", "syncNow": "Sync now", "signOut": "Sign out", "updateReady": "An update is ready — it will apply next time you open the app.", "autoUpdate": "Automatic updates" };
-const STAGE_EN={"קריאת המסמך": "Reading the document", "מתרגם": "Translating", "בניית המסמך המתורגם": "Building the translated document", "הושלם": "Completed", "מושהה — התוצאות נשמרו": "Paused — results saved", "זיהוי טקסט (OCR) בעמודים סרוקים": "Recognizing text (OCR) on scanned pages", "בדיקת ה־OCR בעזרת המודל": "Checking the OCR with the model", "בבדיקה": "Reviewing", "בבדיקת פרקים": "Reviewing chapters", "ממתין לבדיקה רוחבית": "Waiting for the cross-chapter review", "הופסק": "Stopped", "בניית טבלת השמות של הספר": "Building the book's name table", "בניית טבלת השמות והמונחים": "Building the table of names and terms", "תרגום פרק / קבוצת יחידות": "Translating a chapter / group of units", "ביקורת מקטעים ו־QA פרקי": "Segment review and chapter QA"};
+const EN={ "grpHow": "How to translate", "grpModel": "Model and cost", "grpScan": "Scanned books and font", "grpTerms": "My terms", "brandAria": "Document translation — home", "brand": "Document translation", "help": "Help", "learning": "Language learning", "library": "Library", "heroEyebrow": "PDF / EPUB · to English", "heroTitle": "Your document, <span>in English.</span>", "heroText": "Upload a PDF or EPUB, choose how to translate it, and download it translated in the same format.<br class=\"desktop-break\"> You can review and edit it — if you want.", "fileAria": "Choose a PDF or EPUB", "dropAria": "Choose a PDF or EPUB file, or drag it here", "dropTitle": "Choose a file or drag it here", "chooseFile": "Choose a file <span aria-hidden=\"true\">→</span>", "uploadNote": "PDF with embedded text, or EPUB · up to 25 MB", "changeFile": "Change", "optionsLabel": "Options <span class=\"chevron\" aria-hidden=\"true\">⌄</span>", "lblProfile": "Translation profile", "optScholarly": "Academic (precise; notes and terminology preserved)", "optLiterary": "Literary (fluent, faithful to style)", "lblQuality": "Review level", "optFast": "Fast — no extra review", "optChecked": "Checked — every segment except short headings + chapter review (recommended)", "optThorough": "In-depth — every segment + chapter review", "lblModel": "Model", "optAuto": "Auto — trial preview (simulated), no cost and no real translation", "optConfigured": "My own model (API key)", "lblTarget": "Target language", "optTgtHe": "Hebrew", "optTgtEn": "English", "noteTarget": "English is available with your own model (API key). Auto mode previews Hebrew.", "lblLanguage": "Source language", "optLangAuto": "Detect automatically", "optEn": "English", "optFr": "French", "optJa": "Japanese", "lblBudget": "Maximum budget per document ($)", "phBudget": "e.g. 5", "noteBudget": "Required with my own model: there is no built-in cap; your limit is enforced as a hard stop.", "lblOcr": "Scanned books (OCR)", "optOcrVision": "Local recognition + model check against the page image", "optOcrOff": "Local recognition only (free)", "noteOcr": "Pages without embedded text are recognized with Tesseract on your computer. The model check compares each page with its image and fixes mistakes and formulas; it needs a model that reads images.", "lblFontBefore": "PDF font (before translation)", "noteFontBefore": "Relevant to PDF files only; an EPUB keeps its original design.", "noteKeys": "Own model: API keys are entered, saved on this computer and deleted only in the key window (the key icon in the header). A key saved on this computer is stored encrypted in the Windows Credential Manager under your user account, not in project files, the settings file or the browser.", "rememberKeys": "Remember on this computer (Windows Credential Manager)", "forgetKeys": "Delete the saved keys from this computer", "keyDlgTitle": "API key", "keysGuideLink": "How do I get a key? <span aria-hidden=\"true\">↗</span>", "roleTranslator": "Translator", "roleQa": "Quality review (QA) <small>— Luna with extra-high reasoning by default</small>", "advRoles": "Advanced chapter reviewer selection (chapter_qa)", "saveKeys": "Save API keys", "accessKeys": "Manage keys", "accessProfile": "Profile window", "resumeEnterKey": "Enter a key…", "previewTitle": "Cost estimate (before anything is sent)", "sampleBtn": "Try a sample PDF, free", "libraryStart": "Library: all finished translations <span aria-hidden=\"true\">→</span>", "formatNote": "We translate the document structure (paragraphs, headings). A PDF is rebuilt and does not reproduce the original layout; an EPUB keeps its original chapter structure and design.", "progressAria": "Translation progress", "noteResumeKeys": "The server restarted and lost the temporary API keys held in memory. To continue, enter them again in the key window (tick \"Remember on this computer\" there so you will not need to next time).", "decisionTitle": "A decision from you is needed to continue", "decisionNote": "The decision is recorded in the cost log. No call is sent to the provider until the work continues.", "recheckTitle": "Saved review answers that were not used", "recheckBtn": "Re-check them (no provider call)", "recheckNote": "The check re-reads the saved answers. Chapters with substantive findings are reopened, and the fixes themselves are sent to the provider only when the work continues.", "crossTitle": "Cross-chapter review of the book", "crossText": "First a name table is built: the model reads the original book, passage by passage, and collects invented names, titles and terms; in a scholarly book also thinkers and authors, cited works and key terms (vowel marks allowed); the table is locked. Then the review compares the source with the translation in windows of 8 chapters with one overlapping chapter (1–8, 8–15, 15–22 …); the overlapping chapter, which has already been reviewed, is the authority. Inconsistent names, terms, references and continuity are corrected automatically and re-checked, and the previous Hebrew text is kept.", "crossNote": "Paid provider calls start only when you click Resume. A re-run re-sends only text that changed.", "crossDone": "The review was prepared. Click Resume to run it.", "sugTitle": "The review's suggested corrections", "sugBtn": "Prepare applying the corrections", "sugNote": "The previous text is kept, and segments you edited yourself are not changed. Paid provider calls start only when you click Resume.", "sugDone": "Applying was prepared. Click Resume to run it.", "pauseBtn": "Pause", "resumeBtn": "Resume", "draftBadge": "Draft", "detailsSummary": "Details about the review and the file", "nbTitle": "Book notebook (optional)", "nbText": "During translation the model records names, terms and translation choices to keep them consistent. You don't need to do anything; you can download it for reference. The download also includes the table of names and terms.", "nbDownload": "Download the notebook (Markdown) <span aria-hidden=\"true\">↓</span>", "nbTermsText": "The terms in this document. Click \"Correct\" to change a term in this book, and in future translations.", "termFixBtn": "Correct a name or term", "termDlgTitle": "Correct a name or term in this book", "termDlgText": "The correction applies to the chapters not translated yet and to what is already translated. You first see what will change.", "termSource": "The name or term in the source language", "termTarget": "The translation you want", "termRemember": "Also save in My terms, for future translations", "termCheck": "What will change?", "termApply": "Apply the correction", "lblTerms": "My terms (binding in every translation)", "phTerms": "無尽蔵性 | inexhaustibility = non-exhaustibility", "noteTerms": "One term per line: source = translation. Separate other source forms of the term with |, and write a note after #. The list is stored on this computer, separately for each target language. A term that occurs in the document binds the model, overrides the model's choices, and is checked in the translation.", "saveTerms": "Save the terms", "lblFontAfter": "PDF font (after translation)", "noteFontAfter": "Changing the font rebuilds the PDF only; it sends no call to the model.", "downloadBtn": "Download the translated file <span aria-hidden=\"true\">↓</span>", "reviewBtn": "Review and edit (optional) <span aria-hidden=\"true\">→</span>", "reviewTitle": "Source beside translation", "unitAria": "Choose a segment to review", "closeReviewAria": "Close the review", "srcHead": "Source", "tgtHead": "Translation · editable", "editAria": "Edit the translation", "saveEditBtn": "Save changes", "reviewNote": "Saving updates the downloadable file.", "newDoc": "← Translate another document", "draftNote": "An automatic draft; you can download it right away, or review it first.", "libTitle": "Your translations", "libTabsAria": "Type of documents in the library", "tabDone": "Ready", "tabProgress": "In progress", "back": "← Back", "footerNote": "The file and the result are stored on your computer.", "consentTitle": "Approve sending to providers", "consentText": "The translation and the checks share one budget per document. This is a local estimate limit based on the price list, not a billing limit on the provider account.", "consentOk": "Approve and start translating", "cancel": "Cancel", "connTitle": "Translation model", "closeAria": "Close", "close": "Close", "roleChoose": "Choose a model…", "roleOther": "Other (custom model/provider)…", "roleCompat": "OpenAI-compatible (custom address)", "phModelId": "Model ID", "phBaseUrl": "https://… (OpenAI-compatible only)", "phContext": "Context window (tokens)", "phMaxOut": "Output cap (up to 128,000 tokens)", "phUsable": "Usable window (optional)", "phRateIn": "Input rate ($/1M, optional)", "phRateOut": "Output rate ($/1M, optional)", "phRateCached": "Cache read ($/1M, optional)", "phRateWrite": "Short cache write ($/1M, optional)", "phRateWrite1h": "Hourly cache write ($/1M, optional)", "roleRateNote": "If no rate is entered, a conservative assumption marked \"unofficial\" is used for estimation only.", "signIn": "Sign in with Google", "accountAria": "Google account", "syncNow": "Sync now", "signOut": "Sign out",  "autoUpdate": "Automatic updates" };
+const STAGE_EN={"תיקון מונח בספר": "Correcting a term in the book","ממתין לתיקון מונח": "Waiting to correct a term","קריאת המסמך": "Reading the document", "מתרגם": "Translating", "בניית המסמך המתורגם": "Building the translated document", "הושלם": "Completed", "מושהה — התוצאות נשמרו": "Paused — results saved", "זיהוי טקסט (OCR) בעמודים סרוקים": "Recognizing text (OCR) on scanned pages", "בדיקת ה־OCR בעזרת המודל": "Checking the OCR with the model", "בבדיקה": "Reviewing", "בבדיקת פרקים": "Reviewing chapters", "ממתין לבדיקה רוחבית": "Waiting for the cross-chapter review", "הופסק": "Stopped", "בניית טבלת השמות של הספר": "Building the book's name table", "בניית טבלת השמות והמונחים": "Building the table of names and terms", "תרגום פרק / קבוצת יחידות": "Translating a chapter / group of units", "ביקורת מקטעים ו־QA פרקי": "Segment review and chapter QA"};
 const IN_PROGRESS_EN={"failed": "Stopped", "paused": "Paused", "interrupted": "Interrupted", "queued": "Waiting", "reading": "Reading", "translating": "Translating now", "reviewing": "Reviewing", "rebuilding": "Building the file"};
-const LIMITATION_EN={"missing_translation": "Segments left in the source language", "inline_markup_flattened": "Inline formatting (emphasis/links) simplified", "units_merged_multiple_blocks": "Segments merged from several paragraphs"};
+const LIMITATION_EN={"missing_translation": "Segments left in the source language", "inline_markup_flattened": "Inline formatting (emphasis/links) simplified", "units_merged_multiple_blocks": "Segments merged from several paragraphs", "missing_glyphs": "Characters the available fonts cannot draw"};
 const SERVER_EN={
 "החיבור לחשבון OpenAI אינו זמין בגרסה זו.": "OpenAI account sign-in is not available in this version.",
 "תקציב חשבון OpenAI (ChatGPT) נגמר. אפשר להמשיך עם מפתח API או להמתין לחידוש התקציב.": "The OpenAI (ChatGPT) account budget has run out. Continue with an API key or wait for the budget to renew.",
@@ -63,6 +63,14 @@ const SERVER_EN={
 "טבלת השמות לא נבנתה לפני התרגום (תקציב, כשל בקריאה או תשובה לא תקינה); השמות יירשמו פרק אחר פרק.": "The name table was not built before translation (budget, call failure or invalid response); names will be recorded chapter by chapter.",
 "טבלת השמות: אותה צורה עברית לשמות שונים ({1}); הבדיקה הרוחבית תבדוק זאת.": "Name table: the same Hebrew form for different names ({1}); the cross-chapter review will check this.",
 "מחברת הספר לא עודכנה אחרי פרק {1}: הפרק גדול מדי עבור מודל המחברת.": "The book notebook was not updated after chapter {1}: the chapter is too large for the notebook model.",
+"זו צורה נוספת של {1}. תקנו את {2}.": "This is another form of {1}. Correct {2} instead.",
+"תיקון בתוך הספר זמין רק לתרגום אוטומטי עם טבלת שמות.": "Correcting inside the book is available only for an automatic translation with a name table.",
+"יש להזין מונח מקור ותרגום קצרים.": "Enter a short source term and translation.",
+"התרגום החדש אינו בשפת היעד.": "The new translation is not in the target language.",
+"ממתין לתיקון מונח": "Waiting to correct a term",
+"תיקון מונח בספר": "Correcting a term in the book",
+"זה כבר התרגום המחייב.": "This is already the binding translation.",
+"מחברת הספר, פרק {1}: ל״{2}״ נשמר התרגום הקודם ({3}); הוצע: {4}.": "Book notebook, chapter {1}: \"{2}\" keeps its earlier rendering ({3}); proposed: {4}.",
 "מחברת הספר: עדכון פרק {1} חלקי או לא תקין; ההמשך לא הושפע.": "Book notebook: the update for chapter {1} was partial or invalid; later work was not affected.",
 "הפרקים גדולים מדי עבור מודל הבדיקה": "The chapters are too large for the review model",
 "בניית טבלת השמות של הספר": "Building the book's name table",
@@ -102,7 +110,6 @@ const SERVER_EN={
 "מודל ה־OCR לשפה {1} אינו מותקן.": "The OCR model for language {1} is not installed.",
 "אין מודל OCR לשפת המקור שנבחרה.": "There is no OCR model for the selected source language.",
 "Tesseract לא נמצא במחשב. התקינו אותו כדי לתרגם ספרים סרוקים.": "Tesseract was not found on this computer. Install it to translate scanned books.",
-"מסמך מקומי": "Local document",
 "לא הוגדר קובץ תצורת מודל בשרת.": "No model configuration file is set on the server.",
 "הגדרות המסמך אינן תקינות.": "The document settings are invalid.",
 "מפתח הספק אינו זמין לעבודה זו; הזינו אותו לפני המשך.": "The provider key is not available for this job; enter it before continuing.",
@@ -245,6 +252,7 @@ const SERVER_EN={
 "קובץ המונחים האישי אינו קריא.": "The personal glossary file cannot be read.",
 "לכל מונח נדרשים מונח מקור ותרגום.": "Every term needs a source term and a translation.",
 "שפת היעד אינה נתמכת.": "The target language is not supported.",
+"לא ניתן לשמור את הקובץ. בדקו שיש מקום פנוי בדיסק ונסו שוב.": "The file could not be saved. Check that the disk has free space and try again.",
 };
 /*I18N-END*/
 function srvText(el,raw){el.dataset.raw=raw==null?'':String(raw);el.textContent=serverText(raw);el.dataset.shown=el.textContent}
@@ -278,9 +286,10 @@ function serverText(s){
   return s;
 }
 function stageLabel(label){return serverText(label)}
+function serverUnreachable(){return Error(t('לא ניתן להתחבר לשרת המקומי. הפעילו אותו שוב.',"Cannot reach the local server. Start it again."))}
 async function request(route,data={},binary=false){
-  const response=await fetch(route,{method:'POST',headers:{'Content-Type':'application/json','X-UI-Token':token},body:JSON.stringify(data)});
-  if(!response.ok){let result;try{result=await response.json()}catch(_){throw Error(t('לא ניתן להתחבר לשרת המקומי. הפעילו אותו שוב.',"Cannot reach the local server. Start it again."))}
+  const response=await fetch(route,{method:'POST',headers:{'Content-Type':'application/json','X-UI-Token':token},body:JSON.stringify(data)}).catch(()=>{throw serverUnreachable()});
+  if(!response.ok){let result;try{result=await response.json()}catch(_){throw serverUnreachable()}
     const error=Error(result.error||t('הפעולה לא הושלמה',"The action did not complete"));error.status=response.status;throw error}
   return binary?response.blob():response.json();
 }
@@ -630,7 +639,7 @@ async function runPreview(){
   const id=++previewCounter;
   const chosen=settings();
   if(!validBudget(chosen.budget_usd)){previewState={fingerprint:'',valid:false,withinBudget:false};$('preview-card').hidden=false;
-    previewView=()=>{$('preview-body').textContent=t('יש להגדיר תקציב מרבי למסמך (מספר חיובי) כדי לקבל אומדן.','A maximum budget per document (a positive number) is required to get an estimate.')};previewView();$('translation-options').open=true;$('budget').focus();return}
+    previewView=()=>{$('preview-body').textContent=t('יש להגדיר תקציב מרבי למסמך (מספר חיובי) כדי לקבל אומדן.','A maximum budget per document (a positive number) is required to get an estimate.')};previewView();$('translation-options').open=true;return}
   const fingerprint=previewFingerprint(chosen);
   if(!isServer()&&(!chosen.role_selections||!chosen.role_selections.translator)){$('preview-card').hidden=true;return}
   try{
@@ -732,7 +741,7 @@ function updateSettings(){
     isServer()?t('משתמש בתצורת המודלים המקומית של השרת.',"Uses the server's local model configuration."):t('בחרו מודל לתרגום ול־QA והזינו מפתחות API לספקים שנבחרו.',"Choose a model for translation and QA and enter API keys for the chosen providers.");
   $('quality-help').textContent=auto?t('Auto תמיד מריץ ברמה מהירה (ללא בדיקה נוספת), ללא קשר לבחירה כאן.',"Auto always runs at the fast level (no extra review), regardless of the choice here."):
     chosen.quality==='fast'?t('ללא קריאות בדיקה נוספות; המהיר והחסכוני ביותר.',"No extra review calls; the fastest and cheapest."):
-    chosen.quality==='checked'?t('בדיקת מקטעים שסומנו כמסוכנים, ובדיקת פרקים בסוף כל פרק.',"Review of segments flagged as risky, and a chapter review at the end of each chapter."):
+    chosen.quality==='checked'?t('בדיקת כל מקטע פרט לכותרות ותוויות של עד שלוש מילים, ובדיקת פרקים בסוף כל פרק.',"Review of every segment except headings and labels of up to three words, and a chapter review at the end of each chapter."):
     t('בדיקת כל מקטע ובדיקת פרקים; המקיף והיקר ביותר.',"Review of every segment and a chapter review; the most thorough and most expensive.");
 }
 function setUploaded(file){
@@ -749,7 +758,7 @@ async function uploadFile(file){
   if(!file||busy)return;
   if(!/\.(pdf|epub)$/i.test(file.name)||file.size===0||file.size>25*1024*1024){message(t('בחרו קובץ PDF או EPUB עד 25 MB.',"Choose a PDF or EPUB file up to 25 MB."));return}
   setBusy(true);message('');
-  try{const response=await fetch('/upload?name='+encodeURIComponent(file.name),{method:'POST',headers:{'X-UI-Token':token},body:file});
+  try{const response=await fetch('/upload?name='+encodeURIComponent(file.name),{method:'POST',headers:{'X-UI-Token':token},body:file}).catch(()=>{throw serverUnreachable()});
     const result=await response.json();if(!response.ok)throw Error(result.error||t('העלאת הקובץ נכשלה',"File upload failed"));
     setUploaded({name:file.name,size:file.size,path:result.path});
   }catch(error){message(error.message)}finally{setBusy(false)}
@@ -790,15 +799,43 @@ async function saveTerms(){
   catch(error){srvText($('terms-status'),error.message);$('translation-options').open=true;return false}
   finally{$('save-terms').disabled=false}
 }
-async function correctTerm(source,rendering){
-  const target=(currentJob.settings&&currentJob.settings.target_language)||'he';
-  const value=prompt(t(`התרגום המחייב של ${source}:`,`The binding translation of ${source}:`),rendering||'');
-  if(value===null||!value.trim())return;
-  try{const r=await request('/user-glossary',{target_language:target});
-    const text=(r.text?r.text+'\n':'')+source+' = '+value.trim();
-    await request('/user-glossary-save',{target_language:target,text});if(termsTarget===target)termsTarget=null;
-    alert(t('נשמר ברשימת המונחים שלי. הוא יחול בתרגום הבא של מסמך שבו המונח מופיע.',"Saved in My terms. It applies to the next translation of a document that contains the term."))}
-  catch(error){alert(serverText(error.message))}
+let termPlan=null;
+function resetTermPlan(){termPlan=null;$('term-message').className='message';$('term-message').textContent='';$('term-changes').hidden=true;$('term-changes').replaceChildren();$('term-apply').hidden=true;$('term-check').hidden=false}
+function openTermDialog(source,rendering){
+  resetTermPlan();$('term-source').value=source||'';$('term-target').value=rendering||'';$('term-remember').checked=!!source;
+  $('term-sources').replaceChildren(...((currentJob.name_table||{}).entries||[]).map(e=>{const option=document.createElement('option');option.value=e.source;option.label=e.hebrew;return option}));
+  if(!$('term-dialog').open)$('term-dialog').showModal();$(source?'term-target':'term-source').focus();
+}
+function renderTermPlan(){
+  const p=termPlan,n=p.changes.length,lines=[];
+  if(p.old)lines.push(t('היום: ',"Now: ")+p.old);
+  lines.push(p.mode==='text'?t('יוחלף ב־',"Replaced in ")+n+t(' מקטעים, בלי קריאה למודל.'," segments, without calling the model."):
+    n?n+t(' מקטעים יישלחו למודל לתיקון, כדי להתאים גם את המילים שמסביב. הם יישלחו רק אחרי ״המשך״.'," segments will be sent to the model, so that the words around the term agree. They are sent only after Resume."):
+    t('אין מקטעים מתורגמים שצריך לתקן.',"No translated segment needs a correction."));
+  if(p.estimate)lines.push(t('אומדן: ',"Estimate: ")+'$'+p.estimate.expected_usd.toFixed(3)+t(', לכל היותר ',", at most ")+'$'+p.estimate.ceiling_usd.toFixed(3));
+  if(p.edited_by_hand.length)lines.push(t('מקטעים שערכתם בעצמכם ולא ישתנו: ',"Segments you edited yourself, which will not change: ")+p.edited_by_hand.map(c=>c.unit_index+1).join(', '));
+  if(p.shared.words.length)lines.push('״'+p.shared.words.join(' ')+'״'+t(" מופיע גם בשמות האלה: "," is also part of these names: ")+p.shared.sources.join(", ")+t(". כדי שישתנה בכל הספר, תקנו קודם אותם.",". To change it everywhere in the book, correct those first."));
+  if(p.same_as)lines.push(t('שימו לב: זה גם התרגום של ',"Note: this is also the translation of ")+p.same_as);
+  $('term-message').className='usage-summary';$('term-message').textContent=lines.join('\n');
+  $('term-changes').replaceChildren(...(p.mode==='text'?p.changes:[]).map(c=>{const li=document.createElement('li'),span=document.createElement('span');
+    span.dir='auto';span.textContent=t('מקטע ','Segment ')+(c.unit_index+1)+(c.count>1?' (×'+c.count+')':'')+': …'+c.after+'…';li.append(span);return li}));
+  $('term-changes').hidden=!$('term-changes').children.length;
+  $('term-check').hidden=true;$('term-apply').hidden=false;$('term-apply').focus();
+}
+async function checkTerm(){
+  const source=$('term-source').value.trim(),target=$('term-target').value.trim();$('term-check').disabled=true;
+  try{resetTermPlan();termPlan=await request('/document-term-preview',{job_id:currentJob.job_id,source,target});renderTermPlan()}
+  catch(error){srvText($('term-message'),error.message)}finally{$('term-check').disabled=false}
+}
+async function applyTerm(){
+  const {source,target}=termPlan;$('term-apply').disabled=true;
+  try{const job=await request('/document-term-correct',{job_id:currentJob.job_id,source,target,expected_revision:termPlan.revision});
+    currentJob={...job,settings:job.settings||currentJob.settings};
+    if(currentJob.status==='completed')renderResultSummary();else{show('processing-panel');renderProcessing()}
+    if($('term-remember').checked){const language=targetOf(currentJob),saved=await request('/user-glossary',{target_language:language});
+      await request('/user-glossary-save',{target_language:language,text:(saved.text?saved.text+'\n':'')+source+' = '+target});if(termsTarget===language)termsTarget=null}
+    $('term-dialog').close();
+  }catch(error){srvText($('term-message'),error.message)}finally{$('term-apply').disabled=false}
 }
 async function translate(event){
   if(event)event.preventDefault();if(!uploaded||busy)return;message('');
@@ -825,9 +862,7 @@ function bookPhaseFor(job){
 function renderBook(inResult=false){
   const host=$(inResult?'result-book-host':'processing-book-host'),book=$('pixel-book');
   if(book.parentElement!==host)host.append(book,$('processing-percentage'));
-  const next=bookPhaseFor(currentJob),previous=book.dataset.phase;
-  if(next==='open'&&previous==='start')book.classList.add('opening');
-  if(next!=='open')book.classList.remove('opening');
+  const next=bookPhaseFor(currentJob);
   book.dataset.phase=next;book.dataset.step=currentJob.status||'';
   const pct=currentJob.status==='completed'?100:Math.min(95,Math.max(0,currentJob.progress?.percentage??
     (currentJob.total_units?Math.round(95*currentJob.completed_units/currentJob.total_units):0)));
@@ -839,13 +874,14 @@ function renderUsage(id){
   const container=$(id),rows=currentJob.budget_status?.provider_usage||[],replays=currentJob.local_replays||0,hits=currentJob.budget_status?.cache_hits||0;
   container.hidden=!rows.length&&!replays&&!hits;
   if(container.hidden){container.innerHTML='';return}
-  const sum=key=>rows.reduce((acc,r)=>acc+(Number(r[key])||0),0);
+  const sum=key=>rows.reduce((acc,r)=>acc+(Number(r[key])||0),0),open=container.querySelector('details')?.open;
   container.innerHTML=(rows.length?t('<table class="usage-table"><thead><tr><th>מודל</th><th>קריאות</th><th>טוקנים בקלט</th><th>טוקנים בפלט</th></tr></thead><tbody>',"<table class=\"usage-table\"><thead><tr><th>Model</th><th>Calls</th><th>Input tokens</th><th>Output tokens</th></tr></thead><tbody>")+
     rows.map(r=>'<tr><td>'+ltr(r.provider+' / '+r.model)+'</td><td>'+ltr(num(r.calls))+'</td><td>'+ltr(num(r.input))+'</td><td>'+ltr(num(r.output))+'</td></tr>').join('')+'</tbody></table>':'')+
     t('<details class="usage-more"><summary>מוני משנה</summary><dl class="stat-grid">',"<details class=\"usage-more\"><summary>Secondary counters</summary><dl class=\"stat-grid\">")+
     statRow(t('קריאת מטמון ספק',"Provider cache reads"),ltr(num(sum('cached'))))+statRow(t('כתיבה למטמון ספק',"Provider cache writes"),ltr(num(sum('cache_write'))))+statRow(t('כתיבה למטמון (שעה)',"Cache writes (hourly)"),ltr(num(sum('cache_write_1h'))))+
     statRow(t('חשיבה (כלולה בפלט)',"Reasoning (included in output)"),ltr(num(sum('reasoning'))))+(sum('unmetered_calls')?statRow(t('קריאות ללא מדידה',"Unmetered calls"),ltr(num(sum('unmetered_calls')))):'')+
     statRow(t('שימוש חוזר מקומי',"Local replays"),ltr(num(replays)))+statRow(t('מטמון תוצאות מקומי',"Local result cache"),ltr(num(hits)))+'</dl></details>';
+  if(open)container.querySelector('details').open=true;
 }
 function renderStats(){
   const job=currentJob,box=$('processing-budget'),p=job.progress,b=job.budget_status,rows=[];
@@ -882,9 +918,11 @@ function renderProcessing(){
   renderUsage('processing-usage');renderResumeKeyFields();
   renderStats();
   const canPauseResume=currentJob.settings&&currentJob.settings.automation;
-  $('pause-button').hidden=!(canPauseResume&&['translating','reviewing','queued','reading'].includes(currentJob.status));
+  $('pause-button').hidden=!(canPauseResume&&(['translating','reviewing','queued','reading'].includes(currentJob.status)||currentJob.auto_retry_pending));
   $('resume-button').hidden=!(canPauseResume&&!blocker&&['paused','interrupted','failed'].includes(currentJob.status));
+  $('processing-new-document').hidden=!['paused','interrupted','failed'].includes(currentJob.status);
   renderRecheck(canPauseResume);renderCrossReview(canPauseResume);renderSuggestions(canPauseResume);
+  $('processing-term-button').hidden=!(canPauseResume&&currentJob.name_table&&['paused','interrupted','failed'].includes(currentJob.status));
   renderResumeKeyFields();
 }
 function renderRecheck(automation){
@@ -963,7 +1001,7 @@ async function prepareCrossReview(){
 function renderDecision(blocker){
   const box=$('decision-box'),options=$('decision-options');
   const waiting=blocker&&['paused','interrupted','failed'].includes(currentJob.status);
-  box.hidden=!waiting;if(!waiting){options.replaceChildren();return}
+  box.hidden=!waiting;if(!waiting){options.replaceChildren();delete box.dataset.rendered;return}
   if(box.dataset.rendered===JSON.stringify(blocker))return;
   box.dataset.rendered=JSON.stringify(blocker);
   srvText($('decision-message'),blocker.message);$('decision-error').hidden=true;
@@ -1002,13 +1040,17 @@ async function resumeJob(){
     currentJob.status='translating';renderProcessing();await poll(result.job_id||currentJob.job_id);
   }catch(error){srvText($('processing-detail'),error.message);renderResumeKeyFields()}
 }
+// An answer that arrives after the page moved on (library, another document) is dropped.
+let pollSerial=0;
+function stopPolling(){clearTimeout(pollTimer);pollSerial++}
 async function poll(jobId){
-  clearTimeout(pollTimer);
-  try{const result=await request('/document-job',{job_id:jobId});if(!$('library-panel').hidden)return;currentJob={...result,settings:result.settings||currentJob?.settings};
+  stopPolling();const serial=pollSerial;
+  try{const result=await request('/document-job',{job_id:jobId});if(serial!==pollSerial)return;currentJob={...result,settings:result.settings||currentJob?.settings};
     if(['queued','reading','translating','reviewing','rebuilding'].includes(result.status)){show('processing-panel');renderProcessing();pollOpenAIDuringJob();pollTimer=setTimeout(()=>poll(jobId),1400)}
-    else if(['paused','interrupted','failed'].includes(result.status)&&result.settings?.automation){show('processing-panel');renderProcessing()}
+    else if(['paused','interrupted','failed'].includes(result.status)&&result.settings?.automation){show('processing-panel');renderProcessing();
+      if(result.auto_retry_pending)pollTimer=setTimeout(()=>poll(jobId),3000)}
     else{setBusy(false);show('result-panel');renderResult();window.scrollTo({top:0,behavior:'smooth'})}
-  }catch(error){if(!$('library-panel').hidden)return;if(error.status===400){forget('document-last-job');currentJob=null;setBusy(false);show('start-panel');message(error.message);return}
+  }catch(error){if(serial!==pollSerial)return;if(error.status===400){forget('document-last-job');currentJob=null;setBusy(false);show('start-panel');message(error.message);return}
     $('processing-detail').textContent=serverText(error.message)+t(' ננסה שוב לבדוק את מצב ההרצה.'," We will try checking the job status again.");pollTimer=setTimeout(()=>poll(jobId),5000)}
 }
 function sourceExt(){return (currentJob.source_kind||'pdf').toLowerCase()}
@@ -1017,7 +1059,7 @@ function qualityLabel(){
   return ({checked_draft:t('טיוטה שבדיקתה הושלמה',"Draft, review completed"),draft_with_exceptions:t('טיוטה עם חריגים',"Draft with exceptions"),
     unreviewed_draft:t('טיוטה ללא QA',"Draft without QA"),edited_draft_review_stale:t('טיוטה ערוכה — QA קודם אינו עדכני',"Edited draft — earlier QA is out of date")})[currentJob.quality_status]||t('טיוטה אוטומטית לא מאושרת',"Unapproved automatic draft");
 }
-const LIMITATION_LABELS={missing_translation:'קטעים שנשארו בשפת המקור',inline_markup_flattened:'עיצוב פנימי (הדגשות/קישורים) פושט',units_merged_multiple_blocks:'מקטעים שאוחדו מכמה פסקאות'};
+const LIMITATION_LABELS={missing_translation:'קטעים שנשארו בשפת המקור',inline_markup_flattened:'עיצוב פנימי (הדגשות/קישורים) פושט',units_merged_multiple_blocks:'מקטעים שאוחדו מכמה פסקאות',missing_glyphs:'תווים שאין להם צורה בגופנים הזמינים'};
 function groupLimitations(list){
   const counts=new Map();list.forEach(l=>{const k=l.kind||'other';counts.set(k,(counts.get(k)||0)+1)});
   return [...counts.entries()].sort((a,b)=>b[1]-a[1]).map(([kind,count])=>({kind,count,label:LIMITATION_LABELS[kind]||kind}));
@@ -1084,7 +1126,7 @@ function renderNotebook(){
   $('result-suggestions').hidden=!(currentJob.review_suggestions&&currentJob.settings&&currentJob.settings.automation&&currentJob.status==='completed');
   $('result-suggestions-message').textContent=suggestionsText();
   for(const [index,text] of summaries){const item=document.createElement('li');item.textContent=t('פרק ',"Chapter ")+(Number(index)+1)+': '+text;list.append(item)}
-  renderDocumentTerms(nb);
+  renderDocumentTerms(nb);$('result-term-button').hidden=!(currentJob.name_table&&currentJob.settings&&currentJob.settings.automation);
 }
 function renderDocumentTerms(nb){
   // The terms the translation followed: the user's binding terms, then the model's key terms
@@ -1098,7 +1140,7 @@ function renderDocumentTerms(nb){
   const list=$('notebook-terms');list.replaceChildren();$('notebook-terms-box').hidden=!rows.length;
   for(const row of rows){const item=document.createElement('li'),label=document.createElement('span');
     label.dir='auto';label.textContent=row.source+' → '+row.rendering+(row.mine?t(' · שלי'," · mine"):'');if(row.mine)label.className='term-mine';item.append(label);
-    if(!row.mine){const button=document.createElement('button');button.type='button';button.className='text-button';button.textContent=t('תיקון',"Correct");button.onclick=()=>correctTerm(row.source,row.rendering);item.append(button)}
+    if(!row.mine){const button=document.createElement('button');button.type='button';button.className='text-button';button.textContent=t('תיקון',"Correct");button.onclick=()=>openTermDialog(row.source,row.rendering);item.append(button)}
     list.append(item)}
 }
 async function downloadNotebook(){
@@ -1123,7 +1165,7 @@ function renderReviewLabels(unit){
   $('review-findings').textContent=reviewFindingsText(unit);
 }
 function reviewFindingsText(unit){
-  const labels={missing_number:t('מספר חסר',"Missing number"),missing_footnote_marker:t('סימון הערה חסר',"Missing footnote marker"),missing_citation_reference:t('הפניה לבדיקה',"Reference to check"),missing_formula_token:t('נוסחה לבדיקה',"Formula to check"),proper_name_candidate:t('שם לבדיקה',"Name to check"),missing_hebrew_script:t('הטקסט אינו תרגום עברי',"The text is not a Hebrew translation"),missing_target_script:t('הטקסט אינו בשפת היעד',"The text is not in the target language"),length_ratio:t('אורך חריג ביחס למקור',"Unusual length compared with the source"),sentence_count:t('מספר משפטים שונה מהמקור',"Sentence count differs from the source"),copied_source_run:t('קטע מהמקור לא תורגם',"A source passage was left untranslated"),added_dash:t('נוסף מקף שאין במקור',"A dash the source lacks was added"),name_form_missing:t('צורת שם מטבלת השמות חסרה',"A name form from the name table is missing"),term_missing:t('מונח מאושר חסר',"An approved term is missing")};
+  const labels={stray_script:t('אותיות משפה אחרת בתרגום',"Letters of another script in the translation"),broken_word:t('מילה שבורה או מילים שנדבקו',"A broken word, or words run together"),missing_number:t('מספר חסר',"Missing number"),missing_footnote_marker:t('סימון הערה חסר',"Missing footnote marker"),missing_citation_reference:t('הפניה לבדיקה',"Reference to check"),missing_formula_token:t('נוסחה לבדיקה',"Formula to check"),proper_name_candidate:t('שם לבדיקה',"Name to check"),missing_hebrew_script:t('הטקסט אינו תרגום עברי',"The text is not a Hebrew translation"),missing_target_script:t('הטקסט אינו בשפת היעד',"The text is not in the target language"),length_ratio:t('אורך חריג ביחס למקור',"Unusual length compared with the source"),sentence_count:t('מספר משפטים שונה מהמקור',"Sentence count differs from the source"),copied_source_run:t('קטע מהמקור לא תורגם',"A source passage was left untranslated"),added_dash:t('נוסף מקף שאין במקור',"A dash the source lacks was added"),name_form_missing:t('צורת שם מטבלת השמות חסרה',"A name form from the name table is missing"),term_missing:t('מונח מאושר חסר',"An approved term is missing")};
   const findings=unit.findings||[];
   const latest=unit.recheck||unit.review;
   const review=latest?(' · '+(unit.recheck?t('בדיקה חוזרת: ',"Re-check: "):t('בדיקה: ',"Review: "))+(latest.verdict||latest.status)+
@@ -1287,12 +1329,13 @@ function openLibrary(){
   const current=visiblePanel();
   if(current==='library-panel'){loadLibrary();return}
   if(current==='result-panel'&&!confirmDiscard())return;
-  libraryReturn=current;clearTimeout(pollTimer);
+  libraryReturn=current;stopPolling();
   show('library-panel');window.scrollTo({top:0,behavior:'auto'});$('library-title').focus?.();loadLibrary();
 }
 function closeLibrary(){
   if(libraryReturn==='processing-panel'&&currentJob?.job_id){show('processing-panel');poll(currentJob.job_id);return}
   if(libraryReturn==='result-panel'&&currentJob){show('result-panel');return}
+  if(libraryReturn!=='start-panel')setBusy(false); // its document was deleted in the library
   show('start-panel');
 }
 async function libraryDownload(doc,button,item){
@@ -1315,7 +1358,7 @@ function openLearningWindow(doc,errorNode){
   win.focus?.();
 }
 function libraryOpen(doc){
-  clearTimeout(pollTimer);remember('document-last-job',doc.job_id);
+  remember('document-last-job',doc.job_id);
   currentJob={job_id:doc.job_id,filename:doc.filename,status:'queued',stage_label:'',total_units:0,completed_units:0};
   $('review-panel').hidden=true;setBusy(true);show('processing-panel');renderProcessing();poll(doc.job_id);
 }
@@ -1341,7 +1384,6 @@ async function initialize(){
     keyProvidersSaved=config.key_providers_saved||{};keyProvidersExternal=config.key_providers_external||{};keyRememberSupported=!!config.key_remember_supported;
     {let pref=null;try{pref=localStorage.getItem('remember-keys')}catch(_){}setRememberChecked(pref?pref==='1':Object.keys(keyProvidersSaved).length>0)}
     renderKeyControls();refreshOpenAI();
-    configuredProviders=config.configured_requirements||[];
     if(modelConfigAvailable){const option=document.createElement('option');option.value='server';option.textContent=t('תצורת המודלים שהוגדרה בשרת',"Model configuration set on the server");$('model').append(option)}
     populateFontSelects();initRoleUI();applyDefaultRoles();renderKeyFields();renderConnection();updateSettings();
   }catch(error){message(error.message)}
@@ -1352,7 +1394,8 @@ async function initialize(){
 }
 $('drop-zone').onclick=()=>{if(!busy)$('document-file').click()};
 $('drop-zone').onkeydown=event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();if(!busy)$('document-file').click()}};
-$('document-file').onchange=()=>uploadFile($('document-file').files[0]);
+// Cleared at once, so choosing the same file again after a failure is still a change.
+$('document-file').onchange=()=>{const file=$('document-file').files[0];$('document-file').value='';uploadFile(file)};
 for(const kind of ['dragenter','dragover'])$('drop-zone').addEventListener(kind,event=>{event.preventDefault();$('drop-zone').classList.add('dragging')});
 for(const kind of ['dragleave','drop'])$('drop-zone').addEventListener(kind,event=>{event.preventDefault();$('drop-zone').classList.remove('dragging');if(kind==='drop')uploadFile(event.dataTransfer.files[0])});
 $('translation-form').onsubmit=translate;$('connection-button').onclick=showConnection;
@@ -1363,6 +1406,7 @@ $('sample-button').onclick=sample;$('download-pdf').onclick=download;$('download
 $('save-keys').onclick=saveKeys;$('access-open-keys').onclick=showKeyDialog;$('access-open-profile').onclick=()=>{const b=document.querySelector('.pf-button');if(b)b.click()};$('pause-button').onclick=pauseJob;$('resume-button').onclick=resumeJob;$('recheck-button').onclick=recheckReviews;$('cross-review-button').onclick=prepareCrossReview;$('result-cross-review-button').onclick=prepareCrossReviewFromResult;$('suggestions-button').onclick=()=>prepareSuggestions(false);$('result-suggestions-button').onclick=()=>prepareSuggestions(true);
 $('resume-open-keys').onclick=showKeyDialog;$('forget-keys').onclick=forgetSavedKeys;$('key-indicator').onclick=showKeyDialog;
 $('close-key-dialog').onclick=()=>$('key-dialog').close();
+$('close-term-dialog').onclick=()=>$('term-dialog').close();$('term-check').onclick=checkTerm;$('term-apply').onclick=applyTerm;$('term-source').oninput=$('term-target').oninput=resetTermPlan;$('processing-term-button').onclick=$('result-term-button').onclick=()=>openTermDialog();
 for(const id of ['remember-keys'])$(id).onchange=event=>{setRememberChecked(event.target.checked);remember('remember-keys',event.target.checked?'1':'0')};
 $('library-button').onclick=openLibrary;$('library-start-button').onclick=openLibrary;$('library-back').onclick=closeLibrary;
 $('library-tab-done').onclick=()=>setLibraryTab('done');$('library-tab-progress').onclick=()=>setLibraryTab('progress');
@@ -1372,7 +1416,7 @@ $('review-button').onclick=()=>{if($('review-panel').hidden){$('review-panel').h
 $('close-review').onclick=()=>{if(confirmDiscard())$('review-panel').hidden=true};
 $('unit-select').onchange=()=>{if(confirmDiscard()){unitIndex=Number($('unit-select').value);renderReview()}else $('unit-select').value=unitIndex};
 $('save-edit').onclick=()=>saveEdit();
-$('new-document').onclick=()=>{if(!confirmDiscard())return;clearTimeout(pollTimer);forget('document-last-job');currentJob=null;uploaded=null;$('document-file').value='';$('review-panel').hidden=true;show('start-panel');setUploaded(null);setBusy(false);message('');window.scrollTo({top:0,behavior:'smooth'})};
+$('new-document').onclick=$('processing-new-document').onclick=()=>{if(!confirmDiscard())return;stopPolling();forget('document-last-job');currentJob=null;uploaded=null;$('document-file').value='';$('review-panel').hidden=true;show('start-panel');setUploaded(null);setBusy(false);message('');window.scrollTo({top:0,behavior:'smooth'})};
 // ---- Google account + Drive library (hidden entirely when unavailable) ----
 let accountState={available:false,signed_in:false},remoteBooks=null,accountTimer=null,signInWaitUntil=0,lastSyncState='idle';
 function syncErrorText(code){
@@ -1509,18 +1553,27 @@ function renderUpdateNotice(){
   $('update-notice-text').textContent=t('עודכן לגרסה ','Updated to version ')+status.updated_to+(notes?' — '+notes:'');
   box.hidden=false;
 }
+function renderUpdateState(){
+  const status=updateStatus,line=$('update-ready');if(!status)return;
+  const waiting=!status.staged&&!status.last_error&&status.available&&status.available!==status.current;
+  line.textContent=status.staged?t('עדכון מוכן — הוא יופעל בפעם הבאה שתפתחו את היישום.','An update is ready — it will be applied the next time you open the app.'):
+    waiting?t('גרסה ','Version ')+status.available+(status.auto_update===false?t(' זמינה. סמנו עדכונים אוטומטיים כדי לקבל אותה.',' is available. Turn on automatic updates to get it.'):t(' זמינה ותורד ברקע.',' is available and will download in the background.')):
+    status.last_error?t('בדיקת העדכון האחרונה לא הושלמה.','The last update check did not complete.'):'';
+  line.title=waiting?(LANG==='en'?status.notes_en||status.notes_he:status.notes_he||status.notes_en)||'':status.staged?'':status.last_error||'';
+  line.hidden=!line.textContent;
+}
 async function initUpdates(){
   try{updateStatus=(await request('/update-status')).status||null}catch(_){return}
   if(!updateStatus)return;
   $('update-settings').hidden=false;
   $('auto-update').checked=updateStatus.auto_update!==false;
-  $('update-ready').hidden=!updateStatus.staged;
+  renderUpdateState();
   renderUpdateNotice();
 }
 $('update-notice-close').onclick=()=>{if(updateStatus&&updateStatus.updated_to)remember('update-seen',updateStatus.updated_to);$('update-notice').hidden=true};
 $('auto-update').onchange=async event=>{
   const want=event.target.checked;
-  try{await request('/update-settings',{auto_update:want})}catch(_){event.target.checked=!want}
+  try{await request('/update-settings',{auto_update:want});await initUpdates()}catch(_){event.target.checked=!want}
 };
 // ---- language switch ----
 const origText=new WeakMap();
@@ -1549,8 +1602,8 @@ function applyBase(){
   const arrow=document.querySelector('#translate-button>span[aria-hidden="true"]');if(arrow)arrow.textContent=t('←','→');
   applyStatic();applyAutoDirs();renderConnection();
 }
-function keptKeyInputs(){const kept={};document.querySelectorAll('.key-input,.resume-key-input').forEach(i=>{if(i.value)kept[i.className+':'+i.dataset.provider]=i.value});return kept}
-function restoreKeyInputs(kept){document.querySelectorAll('.key-input,.resume-key-input').forEach(i=>{const v=kept[i.className+':'+i.dataset.provider];if(v)i.value=v})}
+function keptKeyInputs(){const kept={};document.querySelectorAll('.key-input').forEach(i=>{if(i.value)kept[i.className+':'+i.dataset.provider]=i.value});return kept}
+function restoreKeyInputs(kept){document.querySelectorAll('.key-input').forEach(i=>{const v=kept[i.className+':'+i.dataset.provider];if(v)i.value=v})}
 function setLanguage(next){
   if(next===LANG)return;
   LANG=next;remember('ui-language',next);targetWanted=next==='en'?'en':'he';
@@ -1583,7 +1636,7 @@ function setLanguage(next){
       if(open.includes(i.dataset.jobId))i.querySelector('.library-entry').click()});
   }
   renderKeyFields();restoreKeyInputs(kept);
-  renderAccount();renderUpdateNotice();
+  renderAccount();renderUpdateNotice();renderUpdateState();
   retranslateRaw();applyAutoDirs();
 }
 $('language-button').onclick=()=>setLanguage(LANG==='en'?'he':'en');
